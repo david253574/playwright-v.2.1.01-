@@ -8,13 +8,14 @@ import json
 import os
 import subprocess
 
-# Ensure virtual display :99 is active and route automated browser rendering to it
-try:
-    res = subprocess.run(["pgrep", "-f", "Xvfb :99"], capture_output=True, text=True)
-    if not res.stdout.strip():
-        subprocess.Popen(["Xvfb", ":99", "-screen", "0", "1920x1080x24", "-ac", "+extension", "GLX", "+render", "-noreset"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-except Exception: pass
-os.environ["DISPLAY"] = ":99"
+# Ensure virtual display :99 is active and route automated browser rendering to it (Linux only)
+if os.name != "nt":
+    try:
+        res = subprocess.run(["pgrep", "-f", "Xvfb :99"], capture_output=True, text=True)
+        if not res.stdout.strip():
+            subprocess.Popen(["Xvfb", ":99", "-screen", "0", "1920x1080x24", "-ac", "+extension", "GLX", "+render", "-noreset"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception: pass
+    os.environ["DISPLAY"] = ":99"
 
 with st.sidebar:
     st.header("Global Settings")
@@ -4240,10 +4241,19 @@ if page in ["Publish Dashboard", "Content Framework"]:
             is_worker_running = False
             try:
                 my_pid = str(os.getpid())
-                res = subprocess.run(["pgrep", "-f", "python.*background_worker"], capture_output=True, text=True)
-                pids = [p.strip() for p in res.stdout.strip().split() if p.strip() and p.strip() != my_pid]
-                if pids:
-                    is_worker_running = True
+                if os.name == "nt":
+                    res = subprocess.run(
+                        ["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*background_worker.py*' } | Select-Object -ExpandProperty ProcessId"],
+                        capture_output=True, text=True, timeout=3
+                    )
+                    pids = [p.strip() for p in res.stdout.strip().split() if p.strip() and p.strip() != my_pid]
+                    if pids:
+                        is_worker_running = True
+                else:
+                    res = subprocess.run(["pgrep", "-f", "python.*background_worker"], capture_output=True, text=True, timeout=3)
+                    pids = [p.strip() for p in res.stdout.strip().split() if p.strip() and p.strip() != my_pid]
+                    if pids:
+                        is_worker_running = True
             except Exception:
                 pass
 
@@ -4251,16 +4261,24 @@ if page in ["Publish Dashboard", "Content Framework"]:
             if is_worker_running:
                 col_w_banner.success("● **Background Worker Daemon is Active** — Processing scheduled queue & auto-responder.")
                 if col_w_ctrl.button(":material/stop: Stop Worker Daemon", key="btn_stop_worker_daemon", type="secondary", use_container_width=True, help="Terminates background_worker.py and stops all scheduled post processing."):
-                    stop_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stop_worker.sh")
-                    subprocess.run(["bash", stop_script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    if os.name == "nt":
+                        stop_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stop_worker.bat")
+                        subprocess.run(["cmd.exe", "/c", stop_script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    else:
+                        stop_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stop_worker.sh")
+                        subprocess.run(["bash", stop_script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                     st.toast("Background worker daemon stopped!")
                     time.sleep(1)
                     st.rerun()
             else:
                 col_w_banner.warning("○ **Background Worker Daemon is Offline** — Scheduled jobs will not fire automatically.")
-                if col_w_ctrl.button(":material/play_arrow: Start Worker Daemon", key="btn_start_worker_daemon", type="primary", use_container_width=True, help="Starts background_worker.py via start_worker.sh to process queued jobs."):
-                    start_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "start_worker.sh")
-                    subprocess.Popen(["bash", start_script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                if col_w_ctrl.button(":material/play_arrow: Start Worker Daemon", key="btn_start_worker_daemon", type="primary", use_container_width=True, help="Starts background_worker.py to process queued jobs."):
+                    if os.name == "nt":
+                        start_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "start_worker.bat")
+                        subprocess.Popen(["cmd.exe", "/c", start_script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    else:
+                        start_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "start_worker.sh")
+                        subprocess.Popen(["bash", start_script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                     st.toast("Background worker daemon started!")
                     time.sleep(1)
                     st.rerun()
@@ -6948,9 +6966,10 @@ if page == "Account Creator":
     st.header(":material/person_add: Account Onboarding & Provisioning")
     st.write("Provision new accounts via automated SMS rental, email aliases with interactive verification, or directly authenticate existing accounts using credentials and 2FA Authenticator codes.")
     
-    tab_cred, tab_auto, tab_email, tab_multimaster, tab_batch = st.tabs([
+    tab_cred, tab_auto, tab_direct_email, tab_email, tab_multimaster, tab_batch = st.tabs([
         ":material/key: Direct Credential Login (Username / 2FA TOTP)",
         ":material/smart_toy: Auto-Create via HeroSMS",
+        ":material/mark_email_unread: Direct Email Creator (Manual Code Entry)",
         ":material/alternate_email: Create via Email Alias",
         ":material/upload_file: Multi-Master Alias Queue (.txt)",
         ":material/timer: Paced Batch Creator (Hourly Automation)"
@@ -7475,6 +7494,215 @@ if page == "Account Creator":
                 if os.path.exists(f"captcha_{target_id}.png"):
                     st.warning("Arkose Labs Captcha Challenge was detected:")
                     st.image(f"captcha_{target_id}.png", caption="Captcha Screen Capture", use_container_width=True)
+
+    with tab_direct_email:
+        st.subheader(":material/mark_email_unread: Direct Email Account Creator (Manual Code Entry)")
+        st.write("Provision Twitter / X accounts by simply inputting your email address. The automation initializes registration on display `:0`, and when the verification code is dispatched, it waits for you to type it in below (or directly into the browser) before completing the account setup with password **`07058478793David=.`**.")
+
+        if "direct_creator_blueprint" not in st.session_state:
+            st.session_state.direct_creator_blueprint = account_creator.generate_random_profile()
+            st.session_state.direct_creator_acc_id = account_creator.get_next_account_id()
+
+        dbp = st.session_state.direct_creator_blueprint
+
+        col_d1, col_d2 = st.columns([0.55, 0.45])
+
+        with col_d1:
+            st.subheader(":material/badge: Target Email & Credentials")
+            target_direct_email = st.text_input(
+                "Email Address (Required)",
+                value=st.session_state.get("last_input_direct_email", ""),
+                placeholder="e.g. user@gmail.com, name@domain.com",
+                help="The exact email address used to register on X / Twitter. No aliases or alterations are made.",
+                key="direct_email_input_field"
+            )
+
+            target_direct_pwd = st.text_input(
+                "Account Password",
+                value="07058478793David=.",
+                type="password",
+                help="Preconfigured password for account registration: 07058478793David=.",
+                key="direct_email_pwd_input_field"
+            )
+
+            target_direct_id = st.text_input(
+                "Profile ID",
+                value=st.session_state.direct_creator_acc_id,
+                help="Identifier stored in profiles.json and user_data directory.",
+                key="direct_email_acc_id_field"
+            )
+
+            c_dn1, c_dn2 = st.columns(2)
+            target_direct_name = c_dn1.text_input("Full Name", value=dbp.get("name", "Jessica Miller"), key="direct_email_name_field")
+            target_direct_user = c_dn2.text_input("Desired Handle / Username", value=dbp.get("username", "jessica_m102"), key="direct_email_user_field")
+
+            default_d_bio = dbp.get("bio", "")
+            if not default_d_bio:
+                try:
+                    import female_profile_vault
+                    default_d_bio = female_profile_vault.get_random_female_bio()
+                except Exception:
+                    default_d_bio = "Living life with positive vibes ✨ | DM open 💬"
+            target_direct_bio = st.text_area("Profile Bio", value=default_d_bio, height=75, help="Bio populated during onboarding or profile edit.", key="direct_email_bio_field")
+
+        with col_d2:
+            st.subheader(":material/tune: Customization & Stealth Engine")
+            use_d_vault = st.checkbox("Auto-pick Name & Bio from Female Vault", value=True, help="Picks from 35 curated female names and aesthetic bios.", key="direct_creator_vault_cb")
+            attach_d_web = st.checkbox("Attach Website Link", value=True, help="Adds promotional link to profile website field.", key="direct_creator_attach_web_cb")
+            promo_d_url = st.text_input("Website URL", value=dbp.get("website", "https://getmysocial.com/uwuscrettt"), disabled=not attach_d_web, help="Website link attached to profile.", key="direct_creator_website_url_field")
+            use_d_hero_fallback = st.checkbox("Auto-rent HeroSMS number if Twitter requests phone verification", value=False, help="If Twitter requires phone verification on web, automatically rent a fresh US number from HeroSMS.", key="direct_creator_hero_fallback_cb")
+
+            direct_engine_choice = st.selectbox(
+                "Browser Engine",
+                [
+                    "Google Chrome (Default)",
+                    "Mozilla Firefox",
+                    "Camoufox (Stealth Anti-Detect Firefox)",
+                    "Opera Mini (Private Mobile)",
+                    "Opera Desktop",
+                    "Microsoft Edge",
+                    "Brave Browser",
+                    "WebKit / Safari Engine (Desktop)",
+                    "Safari Mobile (Apple iPhone 15 Pro Max)",
+                    "Google Chrome Mobile (Pixel 7)"
+                ],
+                index=0,
+                key="direct_email_engine_sb"
+            )
+            engine_map = {
+                "Google Chrome (Default)": "chrome",
+                "Mozilla Firefox": "firefox",
+                "Camoufox (Stealth Anti-Detect Firefox)": "camoufox",
+                "Opera Mini (Private Mobile)": "opera_mini",
+                "Opera Desktop": "opera",
+                "Microsoft Edge": "msedge",
+                "Brave Browser": "brave",
+                "WebKit / Safari Engine (Desktop)": "webkit",
+                "Safari Mobile (Apple iPhone 15 Pro Max)": "safari_mobile",
+                "Google Chrome Mobile (Pixel 7)": "chrome_mobile"
+            }
+            chosen_direct_engine = engine_map.get(direct_engine_choice, "chrome")
+            direct_incognito = st.checkbox(
+                "Strict Incognito / Private Browsing Mode",
+                value=True,
+                help="Creates account in an isolated private/incognito window without persistent browser state.",
+                key="direct_email_incognito_cb"
+            )
+            st.info(f"**Configuration Active**:\n- Target Email: `{target_direct_email or '(enter email)'}`\n- Password: `{target_direct_pwd}`\n- Display `:0` (Hardware GPU Stealth Engine)\n- Code Prompt: Pauses execution and waits for user entry")
+
+        col_dbtn1, col_dbtn2 = st.columns([0.35, 0.65])
+        if col_dbtn1.button(":material/shuffle: Randomize Blueprint", key="btn_rand_direct_blueprint", use_container_width=True):
+            st.session_state.direct_creator_blueprint = account_creator.generate_random_profile()
+            st.session_state.direct_creator_acc_id = account_creator.get_next_account_id()
+            st.rerun()
+
+        start_direct_reg = col_dbtn2.button(":material/rocket_launch: Start Direct Email Registration", type="primary", key="btn_start_direct_reg", use_container_width=True)
+
+        st.divider()
+
+        if "direct_email_reg_session" not in st.session_state:
+            st.session_state.direct_email_reg_session = None
+
+        if start_direct_reg:
+            if not target_direct_email or "@" not in target_direct_email.strip():
+                st.error("Please enter a valid email address before starting account creation.")
+            else:
+                st.session_state.last_input_direct_email = target_direct_email.strip()
+                import importlib
+                import browser_manager
+                importlib.reload(browser_manager)
+                import account_creator_email
+                importlib.reload(account_creator_email)
+
+                session = account_creator_email.EmailRegistrationSession(
+                    account_id=target_direct_id,
+                    base_email=target_direct_email.strip(),
+                    direct_email=target_direct_email.strip(),
+                    strategy="direct",
+                    custom_name=target_direct_name,
+                    custom_username=target_direct_user,
+                    custom_password=target_direct_pwd.strip() or "07058478793David=.",
+                    custom_bio=target_direct_bio,
+                    custom_website=promo_d_url if attach_d_web else "",
+                    auto_vault=use_d_vault,
+                    use_herosms_fallback=use_d_hero_fallback,
+                    use_cdp=False,
+                    browser_engine=chosen_direct_engine,
+                    incognito=direct_incognito,
+                    log_fn=lambda msg: print(f"[{time.strftime('%H:%M:%S')}] {msg}")
+                )
+                session.start_background()
+                st.session_state.direct_email_reg_session = session
+                st.rerun()
+
+        d_sess = st.session_state.direct_email_reg_session
+        if d_sess is not None:
+            st.subheader(":material/terminal: Execution Live Stream")
+            d_status_state = "complete" if d_sess.status == "success" else ("error" if d_sess.status == "failed" else "running")
+            d_status_box = st.status(f"Status: [{d_sess.status.upper()}] - {d_sess.status_detail}", expanded=True, state=d_status_state)
+
+            if d_sess.status == "awaiting_code":
+                st.warning(":material/mark_email_unread: Verification Code Sent by Twitter!")
+                st.markdown(f"Twitter / X has dispatched a confirmation code to **`{d_sess.alias_email}`**.")
+                st.markdown(f"**Please check your email and enter the code below to continue. The account will be provisioned with password `{target_direct_pwd}`:**")
+
+                code_col1, code_col2, code_col3 = st.columns([0.5, 0.3, 0.2])
+                user_direct_code = code_col1.text_input("Enter 6-Digit Verification Code", key="input_direct_vcode", placeholder="e.g. 583921", max_chars=10)
+
+                if code_col2.button(":material/send: Submit Verification Code", type="primary", key="btn_direct_submit_vcode", use_container_width=True):
+                    if user_direct_code.strip():
+                        d_sess.provide_verification_code(user_direct_code.strip())
+                        st.rerun()
+                    else:
+                        st.error("Please enter the verification code first.")
+
+                if code_col3.button(":material/cancel: Cancel", key="btn_direct_cancel_vcode", use_container_width=True):
+                    d_sess.cancel()
+                    st.session_state.direct_email_reg_session = None
+                    st.rerun()
+
+                st.caption(":bulb: You can also type the code directly into the browser window on display :0. The bot will automatically detect it and continue!")
+
+                if not user_direct_code.strip():
+                    time.sleep(3)
+                    if d_sess.status != "awaiting_code":
+                        st.rerun()
+
+            elif d_sess.status == "awaiting_phone":
+                st.info(":material/phone_android: Twitter Platform Requirement: Phone Verification Step")
+                st.markdown(f"Twitter JoinFlow accepted your email (**`{d_sess.alias_email}`**) and is requesting a phone number to complete web onboarding.")
+                if st.button(":material/cancel: Dismiss / Cancel", key="btn_direct_cancel_phone_step", use_container_width=True):
+                    d_sess.cancel()
+                    st.session_state.direct_email_reg_session = None
+                    st.rerun()
+
+            elif d_sess.status in ["running", "completing"]:
+                st.info(f"Bot working: {d_sess.status_detail}")
+                time.sleep(2)
+                st.rerun()
+
+            elif d_sess.status == "success":
+                st.success(f"SUCCESS: Account [{d_sess.account_id}] (@{d_sess.result_profile.get('username')}) created and registered!")
+                r1, r2, r3, r4 = st.columns(4)
+                r1.metric("Profile ID", d_sess.result_profile.get("id"))
+                r2.metric("Handle", f"@{d_sess.result_profile.get('username')}")
+                r3.metric("Email", d_sess.result_profile.get("email"))
+                r4.metric("Password", d_sess.result_profile.get("password", "07058478793David=."))
+
+                if st.button(":material/add_circle: Register Another Account", key="btn_direct_reset_sess"):
+                    st.session_state.direct_email_reg_session = None
+                    st.session_state.direct_creator_blueprint = account_creator.generate_random_profile()
+                    st.session_state.direct_creator_acc_id = account_creator.get_next_account_id()
+                    st.rerun()
+
+            elif d_sess.status == "failed":
+                st.error(f"Registration failed: {d_sess.error_message}")
+                if st.button(":material/refresh: Dismiss & Retry", key="btn_direct_clear_failed_sess"):
+                    st.session_state.direct_email_reg_session = None
+                    st.rerun()
+
+            if d_sess.last_screenshot and os.path.exists(d_sess.last_screenshot):
+                st.image(d_sess.last_screenshot, caption=f"Live Browser Screen ({d_sess.status})", use_container_width=True)
 
     with tab_email:
         st.subheader(":material/alternate_email: Account Creator via Email Alias (Interactive Verification)")

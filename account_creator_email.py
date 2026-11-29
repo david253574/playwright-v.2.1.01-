@@ -322,11 +322,22 @@ class EmailRegistrationSession:
                  custom_avatar=None, browser_engine="chrome", incognito=True,
                  auto_vault=True, use_herosms_fallback=False, use_cdp=True, log_fn=print, **kwargs):
         self.account_id = account_id or get_next_account_id()
-        self.base_email = base_email.strip()
         self.strategy = strategy
-        self.alias_email = kwargs.get("alias_email") or kwargs.get("custom_alias") or email_alias_manager.get_or_create_alias_for_account(
-            self.account_id, base_email=self.base_email, strategy=self.strategy
-        )
+        direct_input = kwargs.get("direct_email") or kwargs.get("email")
+        if direct_input:
+            self.base_email = direct_input.strip()
+            self.alias_email = direct_input.strip()
+            self.strategy = "direct"
+        elif self.strategy in ("direct", "exact", "raw"):
+            self.base_email = base_email.strip()
+            self.alias_email = self.base_email
+            self.strategy = "direct"
+        else:
+            self.base_email = base_email.strip()
+            self.alias_email = kwargs.get("alias_email") or kwargs.get("custom_alias") or email_alias_manager.get_or_create_alias_for_account(
+                self.account_id, base_email=self.base_email, strategy=self.strategy
+            )
+        self.code_timeout = kwargs.get("code_timeout", 600)
         self.use_herosms_fallback = use_herosms_fallback
         self.use_cdp = use_cdp
         self.browser_engine = browser_engine
@@ -344,7 +355,12 @@ class EmailRegistrationSession:
             self.creds["name"] = female_profile_vault.get_random_female_name()
             
         if custom_username: self.creds["username"] = custom_username
-        if custom_password: self.creds["password"] = custom_password
+        
+        DEFAULT_DIRECT_PWD = "07058478793David=."
+        if custom_password:
+            self.creds["password"] = custom_password
+        elif self.strategy == "direct":
+            self.creds["password"] = DEFAULT_DIRECT_PWD
         
         self.bio = custom_bio
         if not self.bio and auto_vault and female_profile_vault:
@@ -629,8 +645,12 @@ class EmailRegistrationSession:
             shutil.rmtree(user_data_dir, ignore_errors=True)
         os.makedirs(user_data_dir, exist_ok=True)
         
-        self.log(f"Starting Email Alias Registration for [{self.account_id}] ({mode_label} Browser)...")
-        self.log(f"Target Alias: {self.alias_email} (Base: {self.base_email})")
+        if self.strategy == "direct":
+            self.log(f"Starting Direct Email Registration for [{self.account_id}] ({mode_label} Browser)...")
+            self.log(f"Target Email: {self.alias_email}")
+        else:
+            self.log(f"Starting Email Alias Registration for [{self.account_id}] ({mode_label} Browser)...")
+            self.log(f"Target Alias: {self.alias_email} (Base: {self.base_email})")
         self.log(f"Profile Blueprint: Name='{self.creds['name']}', Handle='@{self.creds['username']}'")
         
         import importlib
@@ -1267,7 +1287,10 @@ class EmailRegistrationSession:
                         self.code_type = "email"
                         self.code_recipient = self.alias_email
                         self.status_detail = f"Awaiting email verification code sent to {self.alias_email}"
-                        self.log(f"Verification code screen active! Please enter the code sent to {self.base_email} (Alias: {self.alias_email}).")
+                        if self.strategy == "direct":
+                            self.log(f"Verification code screen active! Please enter the code sent to {self.alias_email}.")
+                        else:
+                            self.log(f"Verification code screen active! Please enter the code sent to {self.base_email} (Alias: {self.alias_email}).")
                     
                     self.status = "awaiting_code"
                     screenshot_code = f"email_signup_{self.account_id}_code_prompt.png"
@@ -1287,16 +1310,19 @@ class EmailRegistrationSession:
                     code_already_typed = False
                     page_already_advanced = False
 
-                    while time.time() - poll_start < 300:
+                    poll_timeout = getattr(self, "code_timeout", 600)
+                    while time.time() - poll_start < poll_timeout:
                         elapsed = int(time.time() - poll_start)
 
                         # Periodic progress logging every 15s so logs and UI stay active
                         if time.time() - last_progress_log >= 15:
                             last_progress_log = time.time()
                             if self.code_type == "sms" and self.rented_phone:
-                                self.log(f"HeroSMS: Actively polling for SMS verification code on +1 {self.rented_phone}... ({elapsed}s / 300s)")
+                                self.log(f"HeroSMS: Actively polling for SMS verification code on +1 {self.rented_phone}... ({elapsed}s / {poll_timeout}s)")
+                            elif self.strategy == "direct":
+                                self.log(f"Awaiting verification code sent to {self.alias_email}... ({elapsed}s / {poll_timeout}s)")
                             else:
-                                self.log(f"Awaiting email verification code sent to {self.base_email} (Alias: {self.alias_email})... ({elapsed}s / 300s)")
+                                self.log(f"Awaiting email verification code sent to {self.base_email} (Alias: {self.alias_email})... ({elapsed}s / {poll_timeout}s)")
 
                         # 1. Check interactive user input queue from Streamlit
                         try:
@@ -1481,7 +1507,7 @@ class EmailRegistrationSession:
 
                         if self.cancel_requested:
                             raise RuntimeError("Registration was cancelled by user.")
-                        raise TimeoutError("Timed out waiting for verification code entry (5-minute limit exceeded).")
+                        raise TimeoutError(f"Timed out waiting for verification code entry ({int(poll_timeout/60)}-minute limit exceeded).")
                         
                     self.status = "completing"
                     if page_already_advanced:

@@ -72,10 +72,23 @@ def save_aliases(aliases_dict):
 def get_or_create_alias_for_account(account_id, base_email="davidosili93@gmail.com", strategy="dot"):
     """
     Retrieves the existing alias for an account or generates a new one.
-    strategy: 'plus' or 'dot' / 'dot_trick'
+    strategy: 'plus', 'dot' / 'dot_trick', or 'direct' (raw/exact email)
     """
+    clean_base = base_email.strip()
+    if strategy in ("direct", "exact", "raw"):
+        aliases = load_aliases()
+        aliases[account_id] = {
+            "account_id": account_id,
+            "base_email": clean_base,
+            "alias": clean_base,
+            "strategy": "direct",
+            "created_at": time.strftime("%Y-%m-%d %H:%M:%S")
+        }
+        save_aliases(aliases)
+        return clean_base
+
     # Force base email to remove unwanted internal dots from base
-    user_part, domain = base_email.split("@")[0].replace(".", ""), base_email.split("@")[1]
+    user_part, domain = clean_base.split("@")[0].replace(".", ""), clean_base.split("@")[1]
     base_email = f"{user_part}@{domain}"
 
     aliases = load_aliases()

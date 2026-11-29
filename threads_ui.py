@@ -431,10 +431,19 @@ def render_threads_dashboard():
         is_worker_running = False
         try:
             my_pid = str(os.getpid())
-            res = subprocess.run(["pgrep", "-f", "python.*background_worker"], capture_output=True, text=True)
-            pids = [p.strip() for p in res.stdout.strip().split() if p.strip() and p.strip() != my_pid]
-            if pids:
-                is_worker_running = True
+            if os.name == "nt":
+                res = subprocess.run(
+                    ["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*background_worker.py*' } | Select-Object -ExpandProperty ProcessId"],
+                    capture_output=True, text=True, timeout=3
+                )
+                pids = [p.strip() for p in res.stdout.strip().split() if p.strip() and p.strip() != my_pid]
+                if pids:
+                    is_worker_running = True
+            else:
+                res = subprocess.run(["pgrep", "-f", "python.*background_worker"], capture_output=True, text=True, timeout=3)
+                pids = [p.strip() for p in res.stdout.strip().split() if p.strip() and p.strip() != my_pid]
+                if pids:
+                    is_worker_running = True
         except Exception:
             pass
 
@@ -442,16 +451,24 @@ def render_threads_dashboard():
             col_w_stat, col_w_act = st.columns([0.75, 0.25])
             col_w_stat.success("● Background Dispatcher Daemon is Active: Scheduled posts will be published automatically when due.")
             if col_w_act.button("Stop Daemon", key="btn_stop_daemon_sch", type="secondary", use_container_width=True):
-                stop_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stop_worker.sh")
-                subprocess.run(["bash", stop_script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                if os.name == "nt":
+                    stop_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stop_worker.bat")
+                    subprocess.run(["cmd.exe", "/c", stop_script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                else:
+                    stop_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stop_worker.sh")
+                    subprocess.run(["bash", stop_script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 st.toast("Background worker stopped!")
                 st.rerun()
         else:
             col_w_stat, col_w_act = st.columns([0.75, 0.25])
             col_w_stat.warning("○ Background Dispatcher is Offline: Posts will not fire automatically unless the worker daemon is running.")
             if col_w_act.button("Start Daemon", key="btn_start_daemon_sch", type="primary", use_container_width=True):
-                worker_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "start_worker.sh")
-                subprocess.Popen(["bash", worker_script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                if os.name == "nt":
+                    worker_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "start_worker.bat")
+                    subprocess.Popen(["cmd.exe", "/c", worker_script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                else:
+                    worker_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "start_worker.sh")
+                    subprocess.Popen(["bash", worker_script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 st.toast("Background worker started!")
                 st.rerun()
 
