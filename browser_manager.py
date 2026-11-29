@@ -355,15 +355,6 @@ def get_launch_kwargs(
 
     if user_data_dir:
         kwargs["user_data_dir"] = os.path.abspath(user_data_dir)
-        if resolved_engine == "chrome" and "user_agent" not in kwargs:
-            try:
-                import fingerprint_manager
-                fp = fingerprint_manager.get_or_create_fingerprint(user_data_dir)
-                kwargs["user_agent"] = fp["user_agent"]
-                kwargs["viewport"] = fp["viewport"]
-                kwargs["no_viewport"] = False
-            except Exception:
-                pass
 
     if permissions:
         kwargs["permissions"] = permissions
@@ -587,16 +578,6 @@ def launch_browser_context(
             # Apply stealth init script
             from stealth_config import apply_stealth_to_context
             apply_stealth_to_context(context)
-
-            # Apply persistent hardware and device fingerprint if profile directory is provided
-            if user_data_dir:
-                try:
-                    import fingerprint_manager
-                    fp = fingerprint_manager.get_or_create_fingerprint(user_data_dir)
-                    fingerprint_manager.apply_fingerprint_to_context(context, fp)
-                    log_fn(f"[BrowserManager] Applied persistent fingerprint (ID: {fp.get('fingerprint_id')}, OS: {fp.get('os_name')}, Renderer: {fp.get('webgl_renderer', '')[:35]}...)")
-                except Exception as fe:
-                    log_fn(f"[BrowserManager] Notice: Could not apply persistent fingerprint: {fe}")
 
             if owns_pw:
                 orig_close = context.close
