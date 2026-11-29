@@ -9,7 +9,7 @@ with sync_playwright() as p:
         user_data_dir=user_data_dir,
         executable_path="/usr/bin/google-chrome-stable",
         headless=False,
-        args=["--disable-blink-features=AutomationControlled", "--disable-infobars"],
+        args=["--disable-blink-features=AutomationControlled", "--enable-unsafe-webgpu", "--ignore-gpu-blocklist", "--enable-features=Vulkan", "--use-angle=swiftshader", "--use-vulkan=swiftshader", "--use-gl=swiftshader", "--disable-infobars"],
         ignore_default_args=["--enable-automation"]
     )
     page = context.new_page()

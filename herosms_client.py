@@ -310,13 +310,20 @@ class HeroSMSClient:
         except Exception: pass
         return None
 
-    def wait_for_verification_code(self, page, phone_number, log_fn=print):
+    def wait_for_verification_code(self, page, phone_number, log_fn=print, x_page=None):
         """
         Waits at least min_wait_secs (default 20s) before checking, then polls for the SMS code.
         Returns: 6-digit code string (e.g. '920567')
         """
         log_fn(f"HeroSMS: Enforcing mandatory {self.min_wait_secs}s wait before polling for code on {phone_number}...")
         for remaining in range(self.min_wait_secs, 0, -5):
+            if x_page is not None:
+                try:
+                    if x_page.is_closed() or not x_page.context.pages:
+                        raise RuntimeError("Registration browser window was closed by user.")
+                except Exception as ex_c:
+                    if "closed" in str(ex_c).lower():
+                        raise RuntimeError("Registration browser window was closed by user.")
             log_fn(f"HeroSMS: Pacing... {remaining}s remaining before code check...")
             time.sleep(min(5, remaining))
             
@@ -327,6 +334,19 @@ class HeroSMSClient:
         active_rental_id = getattr(self, "current_rental_id", None)
         
         while time.time() - start_time < self.max_wait_secs:
+            if x_page is not None:
+                try:
+                    if x_page.is_closed() or not x_page.context.pages:
+                        log_fn("[Notice] Registration browser window was closed by user. Aborting SMS wait immediately...")
+                        if active_rental_id:
+                            self.cancel_rental(page, active_rental_id, log_fn=log_fn)
+                        raise RuntimeError("Registration browser window was closed by user.")
+                except Exception as ex_c:
+                    if "closed" in str(ex_c).lower():
+                        log_fn("[Notice] Registration browser window was closed by user. Aborting SMS wait immediately...")
+                        if active_rental_id:
+                            self.cancel_rental(page, active_rental_id, log_fn=log_fn)
+                        raise RuntimeError("Registration browser window was closed by user.")
             # 1. First priority: Query targeted /status endpoint on active rental ID
             # This triggers backend upstream synchronization for the rental
             if active_rental_id:

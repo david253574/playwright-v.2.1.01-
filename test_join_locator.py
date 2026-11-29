@@ -10,6 +10,7 @@ with sync_playwright() as p:
         executable_path="/usr/bin/google-chrome-stable",
         headless=False
     )
+    context.add_init_script("Object.defineProperty(navigator, 'webdriver', { get: () => undefined }); Object.defineProperty(navigator, 'gpu', { get: () => undefined }); Object.defineProperty(navigator, 'platform', { get: () => 'Win32' }); Object.defineProperty(navigator, 'deviceMemory', { get: () => 8 }); Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 8 });")
     page = context.pages[0] if context.pages else context.new_page()
     page.goto(comm_url, wait_until="domcontentloaded", timeout=60000)
     time.sleep(8)

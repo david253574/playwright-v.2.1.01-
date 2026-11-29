@@ -11,6 +11,7 @@ with sync_playwright() as p:
         user_data_dir=user_data_dir,
         headless=True
     )
+    context.add_init_script("Object.defineProperty(navigator, 'webdriver', { get: () => undefined }); Object.defineProperty(navigator, 'gpu', { get: () => undefined }); Object.defineProperty(navigator, 'platform', { get: () => 'Win32' }); Object.defineProperty(navigator, 'deviceMemory', { get: () => 8 }); Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 8 });")
     page = context.new_page()
     page.goto("https://x.com/i/communities/1850206958130720908", wait_until="commit", timeout=60000)
     time.sleep(10)

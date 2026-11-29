@@ -21,6 +21,7 @@ def process_profile(p, profile):
     context.set_default_navigation_timeout(60000)
     
     # Spawn a fresh tab specifically for this profile's test run
+    context.add_init_script("Object.defineProperty(navigator, 'webdriver', { get: () => undefined }); Object.defineProperty(navigator, 'gpu', { get: () => undefined }); Object.defineProperty(navigator, 'platform', { get: () => 'Win32' }); Object.defineProperty(navigator, 'deviceMemory', { get: () => 8 }); Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 8 });")
     page = context.new_page()
     
     try:

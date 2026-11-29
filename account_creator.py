@@ -1,5 +1,5 @@
+class IdentityVerificationChallengeError(RuntimeError): pass
 import os
-import sys
 import time
 import re
 import json
@@ -12,6 +12,7 @@ try:
 except ImportError:
     from playwright.sync_api import sync_playwright
 from herosms_client import HeroSMSClient
+from stealth_config import STEALTH_USER_AGENT, apply_stealth_to_context
 
 STRIP_AUTOMATION_ARGS = [
     "--disable-field-trial-config",
@@ -114,17 +115,34 @@ LAST_NAMES = [
 ]
 
 def get_next_account_id(profiles_path="profiles.json", archive_path=None, allocated_ids=None):
-    """Finds the lowest available sequential account ID starting from 1, checking active profiles in profiles.json."""
+    """
+    Finds the next optimal account ID across the local host and Oracle VM:
+    1. If a slot is SUSPENDED (on Oracle VM or locally, and not Active on either host),
+       reuses and overwrites that suspended slot (starting with the lowest number).
+    2. If a slot is ACTIVE on either machine, protects it and skips it.
+    3. If no suspended slots exist, returns the next unused sequential ID.
+    """
+    try:
+        import oracle_syncer
+        return oracle_syncer.get_next_cluster_account_id(
+            profiles_path=profiles_path,
+            allocated_ids=allocated_ids
+        )
+    except Exception:
+        pass
+
+    # Fallback to local check if syncer unavailable
     used_nums = set()
     if os.path.exists(profiles_path):
         try:
             with open(profiles_path, "r") as f:
                 profiles = json.load(f)
             for p in profiles:
-                p_id = p.get("id", "")
-                match = re.search(r'\d+', p_id)
-                if match:
-                    used_nums.add(int(match.group()))
+                if str(p.get("status", "Active")).strip() == "Active":
+                    p_id = p.get("id", "")
+                    match = re.search(r'\d+', p_id)
+                    if match:
+                        used_nums.add(int(match.group()))
         except Exception:
             pass
 
@@ -139,17 +157,18 @@ def get_next_account_id(profiles_path="profiles.json", archive_path=None, alloca
     while True:
         if num not in used_nums and num not in allocated_nums:
             cand = f"account {num}"
-            state_file = os.path.join("user_data", cand, "state.json")
-            if not os.path.exists(state_file):
-                if allocated_ids is not None:
+            if allocated_ids is not None:
+                if isinstance(allocated_ids, set):
                     allocated_ids.add(cand)
-                return cand
+                elif isinstance(allocated_ids, list):
+                    allocated_ids.append(cand)
+            return cand
         num += 1
 
-def generate_random_profile():
+def generate_random_profile(first_name=None, **kwargs):
     """Generates realistic profile credentials."""
-    fname = random.choice(FIRST_NAMES)
-    lname = random.choice(LAST_NAMES)
+    fname = first_name if first_name else random.choice(FIRST_NAMES)
+    lname = kwargs.get("last_name") or random.choice(LAST_NAMES)
     full_name = f"{fname} {lname}"
     
     suffix = "".join(random.choices(string.digits, k=3))
@@ -163,72 +182,228 @@ def generate_random_profile():
     b_year = str(random.randint(1996, 2004))
     
     bio = "soft spoken 18yo college girl ♡ your favorite distraction ↓"
+    website = kwargs.get("website")
     try:
         import female_profile_vault
         bio = female_profile_vault.get_random_female_bio() or bio
-    except Exception: pass
+        if not website:
+            if fname.lower() == "amy":
+                website = female_profile_vault.get_random_amy_website()
+            else:
+                website = "https://getmysocial.com/uwuscrettt"
+    except Exception:
+        if not website:
+            website = "https://getmysocial.com/uwuscrettt"
     
     return {
         "name": full_name,
         "username": handle,
         "password": password,
         "bio": bio,
+        "website": website,
         "birth_month": b_month,
         "birth_day": b_day,
         "birth_year": b_year
     }
 
+def dismiss_cookie_banner_if_present(x_page, log_fn=print):
+    """
+    Silently removes Twitter/X cookie consent banner ('Did someone say … cookies?')
+    via DOM evaluation WITHOUT sending physical/synthetic mouse clicks.
+    Sending mouse clicks to the background cookie banner unfocuses active modals
+    and triggers Twitter's 'Leave sign up? Your progress will be lost' dismissal warning.
+    """
+    try:
+        removed = x_page.evaluate("""() => {
+            let didRemove = false;
+            // Remove floating sheetDialog or containers with cookie text
+            const containers = Array.from(document.querySelectorAll('div[data-testid="sheetDialog"], div[role="alert"], div, section, aside'));
+            for (const el of containers) {
+                const txt = (el.innerText || '');
+                if (txt.includes('Did someone say') && txt.includes('cookies')) {
+                    el.remove();
+                    didRemove = true;
+                } else if (el.getAttribute('data-testid') === 'sheetDialog') {
+                    if (txt.toLowerCase().includes('cookie') || txt.toLowerCase().includes('refuse')) {
+                        el.remove();
+                        didRemove = true;
+                    }
+                }
+            }
+            return didRemove;
+        }""")
+        if removed:
+            log_fn("Cookie banner silently removed from DOM (no click interference).")
+            return True
+    except Exception:
+        pass
+    return False
+
 def fill_birthday_if_present(x_page, creds, log_fn, timeout=4000):
-    """Fills birthday selects (Month, Day, Year) if present on current screen."""
+    """
+    Fills birthday selects (Month, Day, Year) if present on current screen.
+    Guarantees strict 18+ platform compliance (birth year 1996-2004) to prevent
+    Twitter's 'Sorry, X is for users 15 and above' age-gate rejection.
+    """
     MONTH_NAMES = ["", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
     
-    month_select = x_page.locator('#jf-date-date_of_birth-month, select[name="date_of_birth-month"], select[aria-label*="month" i], select:has(option:has-text("January"))').first
-    if month_select.is_visible(timeout=timeout):
-        m_val = str(creds.get("birth_month", "6"))
-        d_val = str(creds.get("birth_day", "14"))
-        y_val = str(creds.get("birth_year", "1999"))
-        
-        log_fn(f"Setting date of birth: Month={m_val}, Day={d_val}, Year={y_val}...")
-        
-        # 1. Month
+    # 0. Dismiss any cookie overlay before checking or interacting with birthday form
+    dismiss_cookie_banner_if_present(x_page, log_fn=log_fn)
+
+    # Detect presence of birthday inputs (either via specific name, aria-label, selector ID, or 3 selects)
+    all_selects = x_page.locator('select:visible').all()
+    has_bday = (
+        len(all_selects) >= 3 or
+        x_page.locator('#jf-date-date_of_birth-month, select[name="date_of_birth-month"], select[aria-label*="month" i], select:has(option:has-text("January"))').first.is_visible(timeout=timeout)
+    )
+    if not has_bday:
+        return False
+
+    m_val = str(creds.get("birth_month", "6"))
+    d_val = str(creds.get("birth_day", "14"))
+    y_val = str(creds.get("birth_year", "1999"))
+    # Ensure year is strictly 18+ (<= 2006)
+    if not y_val.isdigit() or int(y_val) > 2006 or int(y_val) < 1970:
+        y_val = "1999"
+
+    log_fn(f"Setting date of birth: Month={m_val}, Day={d_val}, Year={y_val} (Age: {2026 - int(y_val)}yo, 18+ Compliant)...")
+
+    # Locate Month, Day, Year elements using multiple selector strategies
+    month_sel = x_page.locator('#jf-date-date_of_birth-month, select[name="date_of_birth-month"], select[aria-label*="month" i], #SELECTOR_1, select:has(option:has-text("January"))').first
+    day_sel = x_page.locator('#jf-date-date_of_birth-day, select[name="date_of_birth-day"], select[aria-label*="day" i], #SELECTOR_2').first
+    year_sel = x_page.locator('#jf-date-date_of_birth-year, select[name="date_of_birth-year"], select[aria-label*="year" i], #SELECTOR_3, select:has(option:has-text("1999")), select:has(option:has-text("2000"))').first
+
+    # Fallback to structural index if specific selectors aren't found
+    if (not month_sel.is_visible() or not day_sel.is_visible() or not year_sel.is_visible()) and len(all_selects) >= 3:
+        month_sel = all_selects[0]
+        day_sel = all_selects[1]
+        year_sel = all_selects[2]
+
+    # 1. Fill Month
+    m_idx = int(m_val) if m_val.isdigit() else 6
+    if month_sel.is_visible():
         try:
-            m_idx = int(m_val) if m_val.isdigit() else 6
-            try:
-                month_select.select_option(value=str(m_idx))
+            month_sel.select_option(value=str(m_idx))
+        except Exception:
+            try: month_sel.select_option(label=MONTH_NAMES[m_idx])
             except Exception:
-                month_select.select_option(label=MONTH_NAMES[m_idx])
-        except Exception as e:
-            log_fn(f"Note: month selection fallback: {e}")
-        time.sleep(0.5)
-        
-        # 2. Day
-        day_select = x_page.locator('#jf-date-date_of_birth-day, select[name="date_of_birth-day"], select[aria-label*="day" i]').first
-        if day_select.is_visible():
-            try:
-                day_select.select_option(value=str(d_val))
-            except Exception:
-                try: day_select.select_option(label=str(d_val))
+                try: month_sel.select_option(index=m_idx)
                 except Exception: pass
-            time.sleep(0.5)
-            
-        # 3. Year (Ensuring 18+ to meet platform age requirements)
-        year_select = x_page.locator('#jf-date-date_of_birth-year, select[name="date_of_birth-year"], select[aria-label*="year" i]').first
-        if year_select.is_visible():
-            try:
-                year_select.select_option(value=str(y_val))
+    time.sleep(0.4)
+
+    # 2. Fill Day
+    if day_sel.is_visible():
+        try:
+            day_sel.select_option(value=str(d_val))
+        except Exception:
+            try: day_sel.select_option(label=str(d_val))
             except Exception:
-                try: year_select.select_option(label=str(y_val))
+                try: day_sel.select_option(index=int(d_val))
                 except Exception: pass
-            time.sleep(0.5)
-            
-        # 4. Submit
-        bday_submit = x_page.locator('button:has(p:has-text("Continue")), button[type="submit"]:has-text("Continue"), button:has-text("Continue"), button:has-text("Next")').last
-        if bday_submit.is_visible(timeout=3000):
-            log_fn("Submitting date of birth...")
-            human_click(x_page, bday_submit)
-            time.sleep(4.0)
-        return True
-    return False
+    time.sleep(0.4)
+
+    # 3. Fill Year (CRUCIAL: Must be validated to prevent age rejection)
+    if year_sel.is_visible():
+        try:
+            year_sel.select_option(value=str(y_val))
+        except Exception:
+            try: year_sel.select_option(label=str(y_val))
+            except Exception: pass
+
+        # JS Fallback & Verification to guarantee the year option is actually selected
+        try:
+            confirmed_year = year_sel.evaluate("""(el, targetYear) => {
+                for (let opt of el.options) {
+                    if (opt.value === targetYear || opt.text === targetYear || opt.text.trim() === targetYear) {
+                        el.value = opt.value;
+                        el.dispatchEvent(new Event('change', { bubbles: true }));
+                        el.dispatchEvent(new Event('input', { bubbles: true }));
+                        return opt.text.trim();
+                    }
+                }
+                return el.value;
+            }""", y_val)
+            log_fn(f"Verified birth year in DOM: {confirmed_year}")
+        except Exception as ve:
+            log_fn(f"Note: Year DOM verification: {ve}")
+    time.sleep(0.5)
+
+    # 4. Strict Safety Guard: NEVER click Continue if Year is unselected or underage (> 2006)
+    try:
+        final_yr = year_sel.evaluate("el => el.options[el.selectedIndex] ? el.options[el.selectedIndex].text.trim() : el.value")
+        if final_yr.isdigit() and int(final_yr) > 2006:
+            log_fn(f"ERROR: Year is set to underage year '{final_yr}'! Forcing fallback to 1999...")
+            year_sel.evaluate("""el => {
+                for (let opt of el.options) {
+                    if (opt.text.includes('1999') || opt.value === '1999') {
+                        el.value = opt.value;
+                        el.dispatchEvent(new Event('change', { bubbles: true }));
+                        break;
+                    }
+                }
+            }""")
+    except Exception: pass
+
+    # 5. Submit birthday form
+    dismiss_cookie_banner_if_present(x_page, log_fn=log_fn)
+
+    bday_submit = x_page.locator(
+        'div[role="dialog"] button:has-text("Next"):visible, '
+        'div[role="dialog"] button:has-text("Continue"):visible, '
+        'div[role="dialog"] div[role="button"]:has-text("Next"):visible, '
+        'div[role="dialog"] div[role="button"]:has-text("Continue"):visible, '
+        'div[role="dialog"] div:has(> p:text-is("Continue")):visible, '
+        'div[role="dialog"] div:has(> p:text-is("Next")):visible, '
+        'button[data-testid*="Next"]:visible, '
+        'button[data-testid*="next"]:visible, '
+        'button[type="submit"]:has-text("Next"):visible, '
+        'button[type="submit"]:has-text("Continue"):visible, '
+        'button:has-text("Next"):visible, '
+        'button:has-text("Continue"):visible, '
+        'div[role="button"]:has-text("Next"):visible, '
+        'div[role="button"]:has-text("Continue"):visible, '
+        'div:has(> p:text-is("Continue")):visible, '
+        'button:has(p:has-text("Continue")):visible'
+    ).last
+
+    submitted = False
+    for submit_try in range(3):
+        dismiss_cookie_banner_if_present(x_page, log_fn=log_fn)
+        if bday_submit.is_visible(timeout=2000):
+            log_fn(f"Submitting verified adult date of birth ({y_val})...")
+            try:
+                human_click(x_page, bday_submit)
+            except Exception:
+                try: bday_submit.click(force=True, timeout=2500)
+                except Exception: pass
+            time.sleep(3.0)
+
+            # Check if birthday inputs are dismissed
+            bday_remains = False
+            try:
+                bday_remains = x_page.locator('#jf-date-date_of_birth-month, select[name="date_of_birth-month"]').first.is_visible(timeout=1000)
+            except Exception: pass
+
+            if not bday_remains:
+                submitted = True
+                break
+            else:
+                log_fn(f"Notice: Birthday screen still active after attempt {submit_try+1}/3; re-dismissing any overlay and re-clicking...")
+                # Attempt direct JS click on submit button
+                try:
+                    bday_submit.evaluate("el => el.click()")
+                    time.sleep(2.0)
+                except Exception: pass
+        else:
+            break
+
+    # Final check if birthday form is gone
+    try:
+        if not x_page.locator('#jf-date-date_of_birth-month, select[name="date_of_birth-month"]').first.is_visible(timeout=500):
+            submitted = True
+    except Exception: pass
+
+    return submitted
 
 def safe_type_input(page, locator, text_value):
     """
@@ -249,6 +424,27 @@ def safe_type_input(page, locator, text_value):
         # Type sequential characters with human-like latency
         locator.press_sequentially(str(text_value), delay=random.randint(25, 55))
         time.sleep(0.2)
+        # Verify typed value; if not matching, force React native value setter
+        cur_val = ""
+        try: cur_val = locator.input_value()
+        except Exception: pass
+        if cur_val != str(text_value):
+            locator.evaluate("""(el, val) => {
+                const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value') ?
+                    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set : null;
+                if (nativeSetter) {
+                    nativeSetter.call(el, val);
+                } else {
+                    el.value = val;
+                }
+                el.dispatchEvent(new Event('input', { bubbles: true }));
+                el.dispatchEvent(new Event('change', { bubbles: true }));
+            }""", str(text_value))
+            time.sleep(0.2)
+    except Exception:
+        try:
+            locator.fill(str(text_value))
+        except Exception: pass
         # Dispatch input & change events in DOM as safety net for React state machine
         try:
             locator.evaluate("el => { el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }")
@@ -274,6 +470,111 @@ def dismiss_error_retry_modals_if_present(x_page, log_fn=print):
                 except Exception: retry_btn.click(force=True)
                 time.sleep(3.0)
                 return True
+    except Exception: pass
+    return False
+
+def dismiss_leave_signup_if_present(x_page, log_fn=print):
+    """
+    Detects and safely dismisses the Twitter/X 'Leave sign up?' confirmation modal:
+    'Leave sign up? Your progress will be lost and you’ll need to start over.'
+    Always clicks 'Cancel' to STAY in the signup process and prevent losing progress.
+    """
+    try:
+        # Check all visible dialogs and confirmation sheets
+        dialogs = x_page.locator('div[role="dialog"], [data-testid="confirmationSheetDialog"]').all()
+        for dialog in dialogs:
+            try:
+                if not dialog.is_visible():
+                    continue
+                d_text = dialog.inner_text().lower()
+                if "leave sign up" in d_text or "progress will be lost" in d_text:
+                    log_fn("Safety Guard: Detected 'Leave sign up?' dialog. Clicking 'Cancel' to stay in signup flow...")
+                    cancel_btn = dialog.locator(
+                        'button[data-testid="confirmationSheetCancel"]:visible, '
+                        'div[role="button"][data-testid="confirmationSheetCancel"]:visible, '
+                        'button:has-text("Cancel"):visible, '
+                        'div[role="button"]:has-text("Cancel"):visible, '
+                        'span:text-is("Cancel"):visible'
+                    ).first
+                    if cancel_btn.is_visible(timeout=1000):
+                        try: human_click(x_page, cancel_btn)
+                        except Exception: cancel_btn.click(force=True)
+                        time.sleep(1.0)
+                        return True
+                    else:
+                        clicked = x_page.evaluate("""() => {
+                            const btns = Array.from(document.querySelectorAll('button, div[role="button"], span'));
+                            for (const b of btns) {
+                                const txt = (b.innerText || '').trim().toLowerCase();
+                                if (txt === 'cancel' || b.getAttribute('data-testid') === 'confirmationSheetCancel') {
+                                    b.click();
+                                    return true;
+                                }
+                            }
+                            return false;
+                        }""")
+                        if clicked:
+                            log_fn("Clicked 'Cancel' on 'Leave sign up?' via DOM evaluation.")
+                            time.sleep(1.0)
+                            return True
+            except Exception:
+                pass
+
+        # Global fallback for confirmationSheetCancel
+        cancel_global = x_page.locator('button[data-testid="confirmationSheetCancel"]:visible, div[role="button"][data-testid="confirmationSheetCancel"]:visible').first
+        if cancel_global.is_visible(timeout=300):
+            log_fn("Safety Guard: confirmationSheetCancel visible globally. Clicking Cancel...")
+            cancel_global.click(force=True)
+            time.sleep(1.0)
+            return True
+    except Exception:
+        pass
+    return False
+
+def handle_connect_friends_if_present(x_page, log_fn=print):
+    """
+    Detects and safely handles the Twitter/X 'Connect with friends you know' screen:
+    'Let people find your account by phone number. By signing up, you agree to our Terms...'
+    Clicks 'Not now' to decline address book contact synchronization and proceed with registration.
+    """
+    try:
+        dialog = x_page.locator('div[role="dialog"]').first
+        d_text = dialog.inner_text().lower() if dialog.is_visible(timeout=500) else x_page.inner_text("body").lower()
+        if "connect with friends you know" in d_text or "find your account by phone number" in d_text or "let people find your account" in d_text:
+            log_fn("Onboarding: 'Connect with friends you know' screen detected. Clicking 'Not now'...")
+            not_now_btn = x_page.locator(
+                'button:has-text("Not now"):visible, '
+                'div[role="button"]:has-text("Not now"):visible, '
+                '[role="button"]:has-text("Not now"):visible, '
+                'button:has(span:has-text("Not now")):visible, '
+                'div[role="button"]:has(span:has-text("Not now")):visible, '
+                'button:text-is("Not now"):visible, '
+                'div[role="button"]:text-is("Not now"):visible, '
+                'span:text-is("Not now"):visible'
+            ).first
+            if not_now_btn.is_visible(timeout=2000):
+                try: human_click(x_page, not_now_btn)
+                except Exception:
+                    try: not_now_btn.click(force=True)
+                    except Exception: pass
+                time.sleep(2.5)
+                return True
+            else:
+                clicked = x_page.evaluate("""() => {
+                    const allEls = Array.from(document.querySelectorAll('button, div[role="button"], span, div'));
+                    for (const el of allEls) {
+                        const txt = (el.innerText || '').trim().toLowerCase();
+                        if (txt === 'not now') {
+                            el.click();
+                            return true;
+                        }
+                    }
+                    return false;
+                }""")
+                if clicked:
+                    log_fn("Clicked 'Not now' on 'Connect with friends you know' via DOM evaluation.")
+                    time.sleep(2.5)
+                    return True
     except Exception: pass
     return False
 
@@ -549,29 +850,20 @@ def cleanup_profile_locks(user_data_dir):
     if not os.path.exists(user_data_dir):
         return
 
-    if sys.platform == "win32":
+    lock_file = os.path.join(user_data_dir, "SingletonLock")
+    if os.path.lexists(lock_file):
         try:
-            import subprocess
-            abs_dir = os.path.abspath(user_data_dir)
-            ps_cmd = f"Get-CimInstance Win32_Process | Where-Object {{ $_.CommandLine -like '*user-data-dir={abs_dir}*' }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force }}"
-            subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], capture_output=True, timeout=8)
+            target = os.readlink(lock_file)
+            parts = target.rsplit('-', 1)
+            if len(parts) == 2:
+                pid = int(parts[1])
+                try:
+                    os.kill(pid, 9)
+                    time.sleep(0.5)
+                except OSError:
+                    pass
         except Exception:
             pass
-    else:
-        lock_file = os.path.join(user_data_dir, "SingletonLock")
-        if os.path.lexists(lock_file):
-            try:
-                target = os.readlink(lock_file)
-                parts = target.rsplit('-', 1)
-                if len(parts) == 2:
-                    pid = int(parts[1])
-                    try:
-                        os.kill(pid, 9)
-                        time.sleep(0.5)
-                    except OSError:
-                        pass
-            except Exception:
-                pass
 
     for fname in ["SingletonLock", "SingletonSocket", "SingletonCookie"]:
         fpath = os.path.join(user_data_dir, fname)
@@ -585,20 +877,18 @@ def prepare_phone_input_dialog(x_page, log_fn=print):
     """
     Ensures that the X phone signup dialog is active and ready for input
     using natural human cursor movement and interaction.
-    Prevents unwanted page reloads or back-navigation once inside the JoinFlow session.
+    Prevents unwanted page reloads or accidental modal closure once inside the JoinFlow session.
     """
-    try:
-        if x_page.is_closed():
-            ctx = x_page.context
-            x_page = ctx.pages[0] if ctx.pages else ctx.new_page()
-    except Exception: pass
+    # 0. Safety: dismiss any 'Leave sign up?' dialog or 'Connect with friends' screen if already active
+    dismiss_leave_signup_if_present(x_page, log_fn=log_fn)
+    handle_connect_friends_if_present(x_page, log_fn=log_fn)
 
-    phone_input = x_page.locator('#jf-phone-input-phone, input[name="phone"], input[type="tel"]').first
+    phone_input = x_page.locator('#jf-phone-input-phone, input[name="phone"], input[type="tel"], input[autocomplete="tel"]').first
     dialog = x_page.locator('div[role="dialog"]').first
 
     # 1. First check if phone input is ALREADY visible
     try:
-        if phone_input.is_visible(timeout=1500):
+        if phone_input.is_visible(timeout=3000):
             return dialog if dialog.is_visible() else x_page, phone_input
     except Exception: pass
 
@@ -612,26 +902,14 @@ def prepare_phone_input_dialog(x_page, log_fn=print):
                 human_click(x_page, back_btn)
                 time.sleep(2.0)
                 
-                # Check for "Discard changes?" or similar confirmation modal
-                discard_btn = x_page.locator('button[data-testid="confirmationSheetConfirm"]:visible, button:has-text("Discard"):visible, div[role="button"]:has-text("Discard"):visible').first
-                if discard_btn.is_visible(timeout=1500):
-                    log_fn("Confirming discard of incomplete registration attempt...")
-                    human_click(x_page, discard_btn)
-                    time.sleep(2.0)
+                # If clicking back triggered 'Leave sign up?', click Cancel to remain in flow!
+                dismiss_leave_signup_if_present(x_page, log_fn=log_fn)
 
                 if phone_input.is_visible(timeout=3000):
                     return dialog if dialog.is_visible() else x_page, phone_input
     except Exception: pass
 
-    # 3. Dismiss any close or discard button if an blocking overlay is present
-    try:
-        close_btn = x_page.locator('button[aria-label="Close"]:visible, div[role="dialog"] [data-testid="app-bar-close"]:visible, button:has-text("Discard"):visible').first
-        if close_btn.is_visible(timeout=1500):
-            human_click(x_page, close_btn)
-            time.sleep(1.5)
-    except Exception: pass
-
-    # 4. Check if 'Continue with phone' / 'Create account' button is present on landing
+    # 3. Check if 'Continue with phone' / 'Create account' button is present on landing
     p_btn = x_page.locator('button:has-text("Continue with phone"):visible, a:has-text("Continue with phone"):visible, div[role="button"]:has-text("Continue with phone"):visible, button:has-text("Create account"):visible, a:has-text("Create account"):visible').first
     try:
         if p_btn.is_visible(timeout=3000):
@@ -642,18 +920,17 @@ def prepare_phone_input_dialog(x_page, log_fn=print):
                 return dialog if dialog.is_visible() else x_page, phone_input
     except Exception: pass
 
-    # 5. Fallback: navigate cleanly to signup flow
-    log_fn("Restoring https://x.com/i/flow/signup...")
-    x_page.goto("https://x.com/i/flow/signup", wait_until="domcontentloaded", timeout=45000)
-    time.sleep(3.0)
+    # 4. Fallback: navigate cleanly to signup flow if not already there
+    cur_url = (getattr(x_page, "url", "") or "").lower()
+    if "/i/flow/signup" not in cur_url and not phone_input.is_visible():
+        log_fn("Restoring https://x.com/i/flow/signup...")
+        x_page.goto("https://x.com/i/flow/signup", wait_until="domcontentloaded", timeout=75000)
+        time.sleep(3.0)
 
-    # Dismiss cookie banner if present
-    try:
-        cookie_btn = x_page.locator('button:text-is("Accept all cookies"):visible, button:text-is("Refuse non-essential cookies"):visible').first
-        if cookie_btn.is_visible(timeout=2000):
-            cookie_btn.click(force=True)
-            time.sleep(1.0)
-    except Exception: pass
+    # Dismiss cookie banner, leave signup, or connect friends prompts if present
+    dismiss_cookie_banner_if_present(x_page, log_fn=log_fn)
+    dismiss_leave_signup_if_present(x_page, log_fn=log_fn)
+    handle_connect_friends_if_present(x_page, log_fn=log_fn)
 
     p_btn = x_page.locator('button:has-text("Continue with phone"):visible, a:has-text("Continue with phone"):visible, div[role="button"]:has-text("Continue with phone"):visible, button:has-text("Create account"):visible, a:has-text("Create account"):visible').first
     try:
@@ -784,8 +1061,15 @@ def handle_post_signup_onboarding(x_page, log_fn=print, max_steps=15, bio=None, 
             log_fn("Onboarding: Home feed (/home) reached! Onboarding complete.")
             break
             
-        # Check for transient error reload dialog
+        # Check for cookie banner and transient error reload dialog
+        dismiss_cookie_banner_if_present(x_page, log_fn=log_fn)
         dismiss_error_retry_modals_if_present(x_page, log_fn=log_fn)
+        dismiss_leave_signup_if_present(x_page, log_fn=log_fn)
+
+        # Handle 'Connect with friends you know' screen
+        if handle_connect_friends_if_present(x_page, log_fn=log_fn):
+            consecutive_idle = 0
+            continue
 
         # Check for unified credential setup or birthday if prompted
         if creds:
@@ -947,10 +1231,15 @@ def handle_post_signup_onboarding(x_page, log_fn=print, max_steps=15, bio=None, 
                 consecutive_idle = 0
                 continue
 
-        # 4. Standard dismissal prompts (Skip for now, Maybe later, Not now)
-        skip_btn = x_page.locator('button:has-text("Skip for now"):visible, button:has-text("Maybe later"):visible, button:has-text("Not now"):visible, button:has-text("Skip"):visible').first
+        # 4. Standard dismissal prompts (Skip for now, Maybe later, Not now, Skip)
+        skip_btn = x_page.locator(
+            'button:has-text("Skip for now"):visible, div[role="button"]:has-text("Skip for now"):visible, [role="button"]:has-text("Skip for now"):visible, '
+            'button:has-text("Maybe later"):visible, div[role="button"]:has-text("Maybe later"):visible, [role="button"]:has-text("Maybe later"):visible, '
+            'button:has-text("Not now"):visible, div[role="button"]:has-text("Not now"):visible, [role="button"]:has-text("Not now"):visible, '
+            'button:has-text("Skip"):visible, div[role="button"]:has-text("Skip"):visible, [role="button"]:has-text("Skip"):visible'
+        ).first
         if skip_btn.is_visible(timeout=1000):
-            log_fn("Onboarding: Dismissing optional prompt (Skip / Maybe later)...")
+            log_fn("Onboarding: Dismissing optional prompt (Skip / Maybe later / Not now)...")
             human_click(x_page, skip_btn)
             time.sleep(2.0)
             action_taken = True
@@ -1016,8 +1305,16 @@ def handle_full_post_sms_flow(x_page, x_context, creds, log_fn=print, max_wait_s
                 log_fn("Registration fully complete! Session verified.")
                 return True
         
-        # 0. Check transient error modals
+        # 0. Check transient error modals, cookie banner overlay, and leave signup modal
+        dismiss_cookie_banner_if_present(x_page, log_fn=log_fn)
         dismiss_error_retry_modals_if_present(x_page, log_fn=log_fn)
+        dismiss_leave_signup_if_present(x_page, log_fn=log_fn)
+
+        # Handle 'Connect with friends you know' screen immediately
+        if handle_connect_friends_if_present(x_page, log_fn=log_fn):
+            consecutive_idle = 0
+            time.sleep(2.0)
+            continue
 
         dialog_text = ""
         try:
@@ -1038,11 +1335,38 @@ def handle_full_post_sms_flow(x_page, x_context, creds, log_fn=print, max_wait_s
 
         # 1. Birthday step
         bday_el = x_page.locator('#jf-date-date_of_birth-month, select[name="date_of_birth-month"]').first
-        if not dob_done and ("birthday" in dialog_text or bday_el.is_visible(timeout=1000)):
+        bday_present = False
+        try:
+            bday_present = bday_el.is_visible(timeout=1000) or ("birthday" in dialog_text and len(x_page.locator('select:visible').all()) >= 3)
+        except Exception: pass
+
+        if "birthday" in dialog_text or bday_present:
+            dismiss_cookie_banner_if_present(x_page, log_fn=log_fn)
             if fill_birthday_if_present(x_page, creds, log_fn, timeout=2000):
                 dob_done = True
                 consecutive_idle = 0
                 time.sleep(3.0)
+                continue
+            else:
+                # If still visible, attempt direct click on progression button
+                prog_btn = x_page.locator(
+                    'div[role="dialog"] button:has-text("Next"):visible, '
+                    'div[role="dialog"] button:has-text("Continue"):visible, '
+                    'div[role="dialog"] div[role="button"]:has-text("Next"):visible, '
+                    'div[role="dialog"] div[role="button"]:has-text("Continue"):visible, '
+                    'div[role="dialog"] div:has(> p:text-is("Continue")):visible, '
+                    'button:has-text("Next"):visible, '
+                    'button:has-text("Continue"):visible, '
+                    'div:has(> p:text-is("Continue")):visible'
+                ).last
+                if prog_btn.is_visible(timeout=1500):
+                    log_fn("Notice: Re-clicking birthday progression button...")
+                    try: human_click(x_page, prog_btn)
+                    except Exception:
+                        try: prog_btn.click(force=True, timeout=2000)
+                        except Exception: pass
+                consecutive_idle = 0
+                time.sleep(2.0)
                 continue
 
         # 2. Unified Setup (Name, Username, Password) or Individual Setup Screens
@@ -1125,10 +1449,15 @@ def handle_full_post_sms_flow(x_page, x_context, creds, log_fn=print, max_wait_s
             consecutive_idle = 0
             continue
 
-        # 7. Standard dismissals (Skip for now, Maybe later, Not now)
-        skip_btn = x_page.locator('button:has-text("Skip for now"):visible, button:has-text("Maybe later"):visible, button:has-text("Not now"):visible').first
+        # 7. Standard dismissals (Skip for now, Maybe later, Not now, Skip)
+        skip_btn = x_page.locator(
+            'button:has-text("Skip for now"):visible, div[role="button"]:has-text("Skip for now"):visible, [role="button"]:has-text("Skip for now"):visible, '
+            'button:has-text("Maybe later"):visible, div[role="button"]:has-text("Maybe later"):visible, [role="button"]:has-text("Maybe later"):visible, '
+            'button:has-text("Not now"):visible, div[role="button"]:has-text("Not now"):visible, [role="button"]:has-text("Not now"):visible, '
+            'button:has-text("Skip"):visible, div[role="button"]:has-text("Skip"):visible, [role="button"]:has-text("Skip"):visible'
+        ).first
         if skip_btn.is_visible(timeout=1000):
-            log_fn("Onboarding: Dismissing optional prompt (Skip / Maybe later)...")
+            log_fn("Onboarding: Dismissing optional prompt (Skip / Maybe later / Not now)...")
             try: human_click(x_page, skip_btn)
             except Exception: pass
             time.sleep(2.0)
@@ -1167,7 +1496,7 @@ def handle_full_post_sms_flow(x_page, x_context, creds, log_fn=print, max_wait_s
         
     return bool(auth_cookie) or ("/home" in x_page.url)
 
-def create_twitter_account(custom_id=None, custom_name=None, custom_username=None, custom_password=None, bio=None, website=None, log_fn=print, browser_engine="chrome"):
+def create_twitter_account(custom_id=None, custom_name=None, custom_username=None, custom_password=None, bio=None, website=None, log_fn=print, avatar_path=None, browser_engine="chrome", incognito=True, **kwargs):
     """
     Executes the full automated account creation pipeline:
     1. Obtains a US phone number via HeroSMS.
@@ -1183,12 +1512,33 @@ def create_twitter_account(custom_id=None, custom_name=None, custom_username=Non
         shutil.rmtree(user_data_dir, ignore_errors=True)
     os.makedirs(user_data_dir, exist_ok=True)
     
-    creds = generate_random_profile()
+    creds = generate_random_profile(
+        first_name="Amy" if (custom_name and "amy" in custom_name.lower()) else None
+    )
     if custom_name: creds["name"] = custom_name
     if custom_username: creds["username"] = custom_username
     if custom_password: creds["password"] = custom_password
     if bio: creds["bio"] = bio
-    if website: creds["website"] = website
+    
+    # Process website: support single, multiple/smashed, and Amy rotation
+    try:
+        import female_profile_vault
+        if website:
+            parsed_w = female_profile_vault.parse_urls(website)
+            if len(parsed_w) > 1:
+                creds["website"] = random.choice(parsed_w)
+            elif parsed_w:
+                creds["website"] = parsed_w[0]
+            else:
+                creds["website"] = website
+            if female_profile_vault.is_amy_profile(creds) and creds["website"] == "https://getmysocial.com/uwuscrettt":
+                creds["website"] = female_profile_vault.get_random_amy_website()
+        elif female_profile_vault.is_amy_profile(creds):
+            creds["website"] = female_profile_vault.get_random_amy_website()
+        elif "website" in creds:
+            pass
+    except Exception:
+        if website: creds["website"] = website
     
     log_fn(f"Starting account creation for [{account_id}]...")
     log_fn(f"Profile blueprint: Name='{creds['name']}', Handle='@{creds['username']}'")
@@ -1196,7 +1546,22 @@ def create_twitter_account(custom_id=None, custom_name=None, custom_username=Non
     # Initialize HeroSMS client (mandatory 20s minimum wait, 240s / 4-minute max wait with auto-resend)
     hero = HeroSMSClient(min_wait_secs=20, max_wait_secs=240)
     
-    with sync_playwright() as p:
+    import importlib
+    import browser_manager
+    importlib.reload(browser_manager)
+
+    import browser_manager
+    browser_manager.setup_display_env()
+
+    is_ff = (browser_engine or "").lower().strip() in ["firefox", "camoufox", "webkit", "safari_mobile"]
+    if is_ff:
+        import playwright.sync_api
+        pw_factory = playwright.sync_api.sync_playwright
+    else:
+        import patchright.sync_api
+        pw_factory = patchright.sync_api.sync_playwright
+
+    with pw_factory() as p:
         hero_context = None
         x_context = None
         
@@ -1209,28 +1574,20 @@ def create_twitter_account(custom_id=None, custom_name=None, custom_username=Non
             )
             hero_page = hero_context.pages[0] if hero_context.pages else hero_context.new_page()
             
-            # 2. Launch Registration Context on Display :0 (Hardware GPU) or :99
-            if sys.platform != "win32":
-                if os.path.exists("/tmp/.X11-unix/X0"):
-                    os.environ["DISPLAY"] = ":0"
-                    if os.path.exists("/run/user/1000/gdm/Xauthority"):
-                        os.environ["XAUTHORITY"] = "/run/user/1000/gdm/Xauthority"
-                    elif os.path.exists(os.path.expanduser("~/.Xauthority")):
-                        os.environ["XAUTHORITY"] = os.path.expanduser("~/.Xauthority")
-                elif "DISPLAY" not in os.environ:
-                    os.environ["DISPLAY"] = ":99"
-
+            # 2. Launch Registration Context via browser_manager on Display :0 or :99
             import browser_manager
-            x_context, active_engine = browser_manager.launch_persistent_context_with_fallback(
+            incognito_mode = kwargs.get("incognito", incognito)
+            log_fn(f"Registration Engine: {browser_engine.upper()} (Incognito: {incognito_mode}) on display {os.environ.get('DISPLAY', ':0')}")
+            
+            x_context, resolved_eng = browser_manager.launch_browser_context(
                 playwright_instance=p,
                 engine=browser_engine,
+                incognito=incognito_mode,
                 user_data_dir=user_data_dir,
                 headless=False,
                 permissions=["camera", "microphone"],
                 log_fn=log_fn
             )
-            disp_target = os.environ.get('DISPLAY', 'Windows Native Desktop' if sys.platform == 'win32' else ':0')
-            log_fn(f"Registration Engine: {active_engine.upper()} via Patchright on display {disp_target}")
 
             x_page = x_context.pages[0] if x_context.pages else x_context.new_page()
             
@@ -1242,6 +1599,11 @@ def create_twitter_account(custom_id=None, custom_name=None, custom_username=Non
             phone_number = None
             sms_code = None
             for p_try in range(4):
+                if os.path.exists("batch_creator.stop") or (x_page and x_page.is_closed()):
+                    log_fn("[Notice] Account creation cancelled or browser closed by user. Aborting.")
+                    if phone_number:
+                        hero.cancel_rental(hero_page, getattr(hero, "current_rental_id", None), log_fn=log_fn)
+                    return None
                 log_fn(f"HeroSMS: Requesting fresh US number (attempt {p_try+1}/4)...")
                 try:
                     phone_number = hero.request_phone_number(hero_page, log_fn=log_fn)
@@ -1257,32 +1619,15 @@ def create_twitter_account(custom_id=None, custom_name=None, custom_username=Non
                 us_phone_10 = digits[-10:] if len(digits) >= 10 else digits
                 log_fn(f"Entering target phone: +1 {us_phone_10}...")
                 
-                # Ensure x_context and x_page are alive before operating
-                try:
-                    if x_page.is_closed():
-                        x_page = x_context.pages[0] if (x_context and x_context.pages) else x_context.new_page()
-                except Exception:
-                    log_fn("[Notice] Browser session was closed. Re-launching context...")
-                    cleanup_profile_locks(user_data_dir)
-                    x_context, active_engine = browser_manager.launch_persistent_context_with_fallback(
-                        playwright_instance=p,
-                        engine=browser_engine,
-                        user_data_dir=user_data_dir,
-                        headless=False,
-                        permissions=["camera", "microphone"],
-                        log_fn=log_fn
-                    )
-                    x_page = x_context.pages[0] if x_context.pages else x_context.new_page()
-
                 # Ensure phone input is active and genuine
                 dialog, phone_input = prepare_phone_input_dialog(x_page, log_fn=log_fn)
-                if not phone_input.is_visible(timeout=3000):
+                if not phone_input.is_visible(timeout=8000):
                     log_fn("[Warning] Phone input not visible; attempting to restore signup dialog...")
-                    x_page.goto("https://x.com/i/flow/signup", wait_until="domcontentloaded", timeout=45000)
+                    x_page.goto("https://x.com/i/flow/signup", wait_until="domcontentloaded", timeout=75000)
                     time.sleep(3.0)
                     dialog, phone_input = prepare_phone_input_dialog(x_page, log_fn=log_fn)
                 
-                if not phone_input.is_visible(timeout=3000):
+                if not phone_input.is_visible(timeout=8000):
                     x_page.screenshot(path=f"missing_phone_{account_id}.png")
                     log_fn("[Error] Phone input is not visible on page. Canceling rental and trying replacement...")
                     hero.cancel_rental(hero_page, getattr(hero, "current_rental_id", None), log_fn=log_fn)
@@ -1316,12 +1661,26 @@ def create_twitter_account(custom_id=None, custom_name=None, custom_username=Non
                     log_fn(f"Phone +1 {us_phone_10} accepted by registration system!")
                     
                 # Dismiss confirmation modal (e.g. "We'll text your verification code...")
-                # Note: must match exact text "OK" so it never mistakenly clicks "Accept all cookies"!
-                ok_modal = x_page.locator('button[data-testid="confirmationSheetConfirm"]:visible, button:text-is("OK"):visible, button:text-is("Ok"):visible, div[role="button"]:text-is("OK"):visible').first
+                # Note: must match exact text "OK" so it never mistakenly clicks "Accept all cookies" or "Leave"!
+                dismiss_leave_signup_if_present(x_page, log_fn=log_fn)
+                handle_connect_friends_if_present(x_page, log_fn=log_fn)
+                ok_modal = x_page.locator(
+                    'button[data-testid="confirmationSheetConfirm"]:has-text("OK"):visible, '
+                    'button[data-testid="confirmationSheetConfirm"]:has-text("Ok"):visible, '
+                    'button[data-testid="confirmationSheetConfirm"]:has-text("Verify"):visible, '
+                    'div[role="button"][data-testid="confirmationSheetConfirm"]:has-text("OK"):visible, '
+                    'button:text-is("OK"):visible, '
+                    'button:text-is("Ok"):visible, '
+                    'div[role="button"]:text-is("OK"):visible, '
+                    'button:has-text("Verify"):visible'
+                ).first
                 if ok_modal.is_visible(timeout=3000):
                     log_fn("Confirming phone verification dispatch modal (OK)...")
                     human_click(x_page, ok_modal)
                     time.sleep(2.0)
+                
+                # Check for friends prompt if presented around phone submit
+                handle_connect_friends_if_present(x_page, log_fn=log_fn)
                 
                 # Birthday Step (if prompted before or around verification)
                 fill_birthday_if_present(x_page, creds, log_fn)
@@ -1330,56 +1689,67 @@ def create_twitter_account(custom_id=None, custom_name=None, custom_username=Non
                 dialog_text = dialog.inner_text() if dialog.is_visible() else ""
                 face_btn = x_page.locator('button:has-text("Confirm with Face"), div[role="button"]:has-text("Confirm with Face")').first
                 if "Confirm with Face" in dialog_text or "Confirm you're a human" in dialog_text or face_btn.is_visible():
-                    log_fn("[Security Notice] Twitter Prelude Biometric / Face verification challenge detected ('Confirm you\\'re a human').")
+                    log_fn("[Security Notice] Twitter Prelude Biometric / Face verification challenge detected ('Confirm you\'re a human').")
                     x_page.screenshot(path=f"captcha_{account_id}.png")
                     x_page.screenshot(path="captcha_alert.png")
                     try:
                         with open("bot_status.json", "w") as sf:
-                            json.dump({"profile": account_id, "username": creds["username"], "status": "Biometric / Face Challenge"}, sf)
+                            json.dump({"profile": account_id, "username": creds["username"], "status": "Biometric / Face Challenge (Manual Operator Required)"}, sf)
                     except Exception: pass
                     
-                    if face_btn.is_visible(timeout=2000):
-                        log_fn("Clicking 'Confirm with Face'...")
-                        human_click(x_page, face_btn)
-                        time.sleep(2.0)
-                        log_fn(">>> CAMERA VERIFICATION ACTIVE: Please look directly into webcam to complete facial verification <<<")
-                        for f_wait in range(30):
-                            time.sleep(2)
-                            try:
-                                if x_page.is_closed():
-                                    break
-                                d_txt = dialog.inner_text() if dialog.is_visible() else ""
-                                if "confirm with face" not in d_txt.lower() and "confirm you're a human" not in d_txt.lower():
-                                    log_fn("Facial verification cleared successfully! Proceeding...")
-                                    break
-                            except Exception:
-                                break
+                    try:
+                        from telegram_notifier import send_challenge_alert
+                        send_challenge_alert("Biometric / Face Verification (Manual Required)", creds.get("username", account_id), screenshot_path="captcha_alert.png")
+                    except Exception as te:
+                        log_fn(f"[Telegram Notice] Alert could not be dispatched: {te}")
 
-                try:
-                    captcha_frame = x_page.locator('iframe[src*="arkoselabs"], iframe[title*="challenge" i], div:has-text("Authenticate your account")').first
-                    if not x_page.is_closed() and captcha_frame.is_visible(timeout=3000):
-                        log_fn("[Security Check] Arkose Labs Captcha detected. Capturing screenshot...")
-                        x_page.screenshot(path=f"captcha_{account_id}.png")
-                        x_page.screenshot(path="captcha_alert.png")
-                        try:
-                            with open("bot_status.json", "w") as sf:
-                                json.dump({"profile": account_id, "username": creds["username"], "status": "Captcha Challenge"}, sf)
-                        except Exception: pass
-                        log_fn("Pausing up to 120s for puzzle resolution...")
-                        for _ in range(24):
-                            time.sleep(5)
-                            if x_page.is_closed() or not captcha_frame.is_visible():
-                                log_fn("Captcha cleared, proceeding!")
-                                if os.path.exists("captcha_alert.png"):
-                                    try: os.remove("captcha_alert.png")
-                                    except Exception: pass
-                                break
-                except Exception: pass
+                    halted_shot = f"face_challenge_{account_id}_manual.png"
+                    try:
+                        x_page.screenshot(path=halted_shot)
+                        log_fn(f"Preserved diagnostic screenshot: {halted_shot}")
+                    except Exception as se:
+                        log_fn(f"[Screenshot Notice] Could not capture diagnostic screenshot: {se}")
+
+                    log_fn(f"SAFETY GATE ENFORCED: Automated interaction halted for account [{account_id}].")
+                    log_fn("Camera availability will not bypass verification. Manual operator handling required.")
+                    raise IdentityVerificationChallengeError(
+                        f"Identity-verification challenge detected for account [{account_id}]. Automated interaction halted; manual operator handling required."
+                    )
+
+                captcha_frame = x_page.locator('iframe[src*="arkoselabs"], iframe[title*="challenge" i], div:has-text("Authenticate your account")').first
+                if captcha_frame.is_visible(timeout=3000):
+                    log_fn("[Security Check] Arkose Labs Captcha detected. Capturing screenshot...")
+                    x_page.screenshot(path=f"captcha_{account_id}.png")
+                    x_page.screenshot(path="captcha_alert.png")
+                    try:
+                        with open("bot_status.json", "w") as sf:
+                            json.dump({"profile": account_id, "username": creds["username"], "status": "Captcha Challenge"}, sf)
+                    except Exception: pass
+                    
+                    try:
+                        from telegram_notifier import send_challenge_alert, send_challenge_resolved
+                        send_challenge_alert("Arkose Captcha Puzzle", creds.get("username", account_id), screenshot_path="captcha_alert.png")
+                    except Exception as te:
+                        log_fn(f"[Telegram Notice] Alert could not be dispatched: {te}")
+                        
+                    log_fn("Pausing up to 300s for puzzle resolution via live screen...")
+                    for _ in range(60):
+                        time.sleep(5)
+                        if not captcha_frame.is_visible():
+                            log_fn("Captcha cleared, proceeding!")
+                            try:
+                                from telegram_notifier import send_challenge_resolved
+                                send_challenge_resolved("Arkose Captcha Puzzle", creds.get("username", account_id))
+                            except Exception: pass
+                            if os.path.exists("captcha_alert.png"):
+                                try: os.remove("captcha_alert.png")
+                                except Exception: pass
+                            break
                             
                 # SMS Verification Code Retrieval
                 log_fn(f"Waiting for SMS verification code dispatch to {phone_number}...")
                 try:
-                    sms_code = hero.wait_for_verification_code(hero_page, phone_number, log_fn=log_fn)
+                    sms_code = hero.wait_for_verification_code(hero_page, phone_number, log_fn=log_fn, x_page=x_page)
                     if sms_code:
                         break
                 except Exception as ce:
@@ -1412,6 +1782,10 @@ def create_twitter_account(custom_id=None, custom_name=None, custom_username=Non
             if code_submit.is_visible(timeout=3000):
                 human_click(x_page, code_submit)
             time.sleep(4.0)
+
+            # Dismiss any 'Leave sign up?' and handle 'Connect with friends' if prompted immediately
+            dismiss_leave_signup_if_present(x_page, log_fn=log_fn)
+            handle_connect_friends_if_present(x_page, log_fn=log_fn)
             
             # Execute unified post-SMS registration pipeline
             handle_full_post_sms_flow(x_page, x_context, creds, log_fn=log_fn)
@@ -1533,20 +1907,37 @@ def create_twitter_account(custom_id=None, custom_name=None, custom_username=Non
                 log_fn(f"Queue auto-sync note: {q_err}")
 
             # 13. Optional Post-Registration Tasks (Customizations & Community Joins in isolated try/except)
-            if creds.get("bio") or creds.get("website") or creds.get("name"):
+            if creds.get("bio") or creds.get("website") or creds.get("name") or avatar_path:
                 try:
                     import account_login
-                    log_fn("Applying profile customizations (name, bio, website) on X...")
+                    log_fn("Applying profile customizations (name, bio, website, avatar) on X...")
                     account_login.update_twitter_profile(
                         x_page,
                         display_name=creds.get("name"),
                         bio=creds.get("bio"),
                         website=creds.get("website"),
+                        avatar_path=avatar_path,
                         log_fn=log_fn
                     )
                 except Exception as up_err:
                     log_fn(f"Profile customization note: {up_err}")
                 time.sleep(2.5)
+
+            try:
+                import account_login
+                log_fn("Configuring Chat / Direct Messages to 'Everyone'...")
+                account_login.enable_chat_messages(x_page, log_fn=log_fn)
+            except Exception as dme:
+                log_fn(f"Chat settings note: {dme}")
+            time.sleep(2.0)
+
+            try:
+                import account_login
+                log_fn("Setting up Chat Passcode (PIN 2004)...")
+                account_login.setup_chat_passcode(x_page, passcode="2004", log_fn=log_fn)
+            except Exception as pce:
+                log_fn(f"Chat passcode note: {pce}")
+            time.sleep(2.0)
 
             joined_comms = {}
             try:
@@ -1572,6 +1963,18 @@ def create_twitter_account(custom_id=None, custom_name=None, custom_username=Non
             with open(cache_file, "w") as cf:
                 json.dump(cache_data, cf, indent=4)
                 
+            if avatar_path and os.path.exists(avatar_path):
+                try:
+                    import account_creator_email
+                    log_fn(f"Uploading avatar for [{account_id}]: {os.path.basename(avatar_path)}...")
+                    account_creator_email.update_twitter_profile(
+                        page=x_page,
+                        avatar_path=avatar_path,
+                        log_fn=log_fn
+                    )
+                except Exception as av_err:
+                    log_fn(f"Avatar upload note: {av_err}")
+
             # 14. Auto-sync new profile into any created scheduled jobs
             try:
                 import queue_syncer
@@ -1604,8 +2007,19 @@ def create_twitter_account(custom_id=None, custom_name=None, custom_username=Non
                 from account_login import terminate_chrome_processes
                 terminate_chrome_processes(user_data_dir=user_data_dir, log_fn=log_fn)
                 terminate_chrome_processes(user_data_dir="./user_data/herosms_session", log_fn=log_fn)
+                import browser_manager
+                browser_manager.cleanup_profile_locks(user_data_dir)
             except Exception:
                 cleanup_profile_locks(user_data_dir)
+
+            if 'new_profile' in locals() and new_profile and isinstance(new_profile, dict):
+                try:
+                    import oracle_syncer
+                    log_fn(f"Triggering background sync to Oracle VM for [{account_id}]...")
+                    oracle_syncer.sync_account_in_background(account_id, new_profile, log_fn=log_fn)
+                except Exception as oe:
+                    log_fn(f"Notice: Oracle VM sync: {oe}")
+
 
 if __name__ == "__main__":
     result = create_twitter_account()

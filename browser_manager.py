@@ -1,5 +1,4 @@
 import os
-import sys
 import shutil
 import time
 import subprocess
@@ -37,58 +36,150 @@ EDGE_EXTRA_ARGS = [
     "--disable-features=msForceBrowserSignIn,msEdgeUpdateLaunchServicesPreferredVersion,msEdgeHub,msEdgeSidebar"
 ]
 
-def get_candidate_paths() -> Dict[str, List[str]]:
-    """Returns candidate binary paths tailored to Windows or Linux."""
-    if sys.platform == "win32":
-        local_app_data = os.environ.get("LOCALAPPDATA", r"C:\Users\Default\AppData\Local")
-        program_files = os.environ.get("ProgramFiles", r"C:\Program Files")
-        program_files_x86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
-        return {
-            "chrome": [
-                os.path.join(program_files, "Google", "Chrome", "Application", "chrome.exe"),
-                os.path.join(program_files_x86, "Google", "Chrome", "Application", "chrome.exe"),
-                os.path.join(local_app_data, "Google", "Chrome", "Application", "chrome.exe"),
-            ],
-            "msedge": [
-                os.path.join(program_files_x86, "Microsoft", "Edge", "Application", "msedge.exe"),
-                os.path.join(program_files, "Microsoft", "Edge", "Application", "msedge.exe"),
-                os.path.join(local_app_data, "Microsoft", "Edge", "Application", "msedge.exe"),
-            ],
-            "brave": [
-                os.path.join(program_files, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
-                os.path.join(program_files_x86, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
-                os.path.join(local_app_data, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
-            ]
-        }
-    else:
-        return {
-            "chrome": [
-                "/usr/bin/google-chrome",
-                "/usr/bin/google-chrome-stable",
-                "/usr/bin/chromium-browser",
-                "/usr/bin/chromium",
-                os.path.expanduser("~/.local/share/browsers/chrome/opt/google/chrome/google-chrome")
-            ],
-            "msedge": [
-                "/usr/bin/microsoft-edge-stable",
-                "/usr/bin/microsoft-edge",
-                "/opt/microsoft/msedge/msedge",
-                os.path.expanduser("~/.local/share/browsers/edge/opt/microsoft/msedge/msedge")
-            ],
-            "brave": [
-                "/usr/bin/brave-browser",
-                "/usr/bin/brave-browser-stable",
-                "/opt/brave.com/brave/brave-browser",
-                os.path.expanduser("~/.local/share/browsers/brave/opt/brave.com/brave/brave-browser")
-            ]
-        }
+OPERA_EXTRA_ARGS = [
+    "--no-default-browser-check",
+    "--no-first-run",
+    "--disable-features=OperaWallet,OperaCrypto,OperaNews,OperaCashback,OperaTouch,OperaGX,ExtendedDWCCollection,DialMediaRouteProvider",
+    "--disable-component-update",
+    "--disable-background-networking",
+    "--disable-sync",
+    "--password-store=basic",
+    "--use-mock-keychain",
+    "--homepage=about:blank",
+    "--no-sandbox"
+]
+
+OPERA_MINI_USER_AGENT = "Mozilla/5.0 (Linux; Android 14; SM-G998B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36 OPR/79.0.2254.69747"
+OPERA_MINI_VIEWPORT = {"width": 393, "height": 851}
+
+FIREFOX_USER_PREFS = {
+    "dom.webdriver.enabled": False,
+    "useAutomationExtension": False,
+    "privacy.resistFingerprinting": False
+}
+
+FIREFOX_STEALTH_JS = """
+try {
+    if (navigator.webdriver !== undefined) {
+        Object.defineProperty(Object.getPrototypeOf(navigator), 'webdriver', { get: () => undefined });
+    }
+} catch(e) {}
+"""
+
+# Known search paths on Linux
+CANDIDATE_PATHS = {
+    "chrome": [
+        "/usr/bin/google-chrome",
+        "/usr/bin/google-chrome-stable",
+        "/usr/bin/chromium-browser",
+        "/usr/bin/chromium",
+        os.path.expanduser("~/.local/share/browsers/chrome/opt/google/chrome/google-chrome")
+    ],
+    "firefox": [
+        os.path.expanduser("~/.cache/ms-playwright/firefox-1555/firefox/firefox"),
+        os.path.expanduser("~/.cache/ms-playwright/firefox-1522/firefox/firefox"),
+        "/usr/bin/firefox",
+        "/usr/bin/firefox-esr"
+    ],
+    "opera": [
+        os.path.expanduser("~/.local/share/browsers/opera/usr/bin/opera"),
+        "/usr/bin/opera",
+        "/usr/bin/opera-stable",
+        "/usr/lib/x86_64-linux-gnu/opera/opera",
+        os.path.expanduser("~/.local/share/browsers/opera/usr/lib/x86_64-linux-gnu/opera-stable/opera")
+    ],
+    "opera_mini": [
+        os.path.expanduser("~/.local/share/browsers/opera/usr/bin/opera"),
+        "/usr/bin/opera",
+        "/usr/bin/opera-stable",
+        "/usr/lib/x86_64-linux-gnu/opera/opera",
+        os.path.expanduser("~/.local/share/browsers/opera/usr/lib/x86_64-linux-gnu/opera-stable/opera"),
+        "/usr/bin/google-chrome",
+        "/usr/bin/chromium"
+    ],
+    "msedge": [
+        "/usr/bin/microsoft-edge-stable",
+        "/usr/bin/microsoft-edge",
+        "/opt/microsoft/msedge/msedge",
+        os.path.expanduser("~/.local/share/browsers/edge/opt/microsoft/msedge/msedge")
+    ],
+    "brave": [
+        "/usr/bin/brave-browser",
+        "/usr/bin/brave-browser-stable",
+        "/opt/brave.com/brave/brave-browser",
+        os.path.expanduser("~/.local/share/browsers/brave/opt/brave.com/brave/brave-browser")
+    ],
+    "camoufox": [
+        os.path.expanduser("~/.cache/camoufox/browsers/official/158.0.1-beta.41-3f2eb1d0/camoufox-bin"),
+        os.path.expanduser("~/.cache/camoufox/browsers/official/158.0.1-beta.41-3f2eb1d0/camoufox")
+    ],
+    "webkit": [
+        os.path.expanduser("~/.cache/ms-playwright/webkit-2287/pw_run.sh"),
+        os.path.expanduser("~/.cache/ms-playwright/webkit-2370/pw_run.sh")
+    ]
+}
+
+def get_display_env() -> Dict[str, str]:
+    """Returns an environment dictionary configured for physical display :0 with full X11 auth."""
+    env = dict(os.environ)
+    if os.path.exists("/tmp/.X11-unix/X0"):
+        env["DISPLAY"] = ":0"
+        if os.path.exists("/run/user/1000/gdm/Xauthority"):
+            env["XAUTHORITY"] = "/run/user/1000/gdm/Xauthority"
+        elif os.path.exists(os.path.expanduser("~/.Xauthority")):
+            env["XAUTHORITY"] = os.path.expanduser("~/.Xauthority")
+        # Ensure access control is open for local desktop clients
+        try:
+            subprocess.run(["xhost", "+local:"], env=env, capture_output=True, timeout=2)
+        except Exception:
+            pass
+    elif "DISPLAY" not in env:
+        env["DISPLAY"] = ":99"
+    return env
+
+def setup_display_env():
+    """Configures hardware display :0 with user Xauthority on the current process."""
+    target_env = get_display_env()
+    for k, v in target_env.items():
+        if k in ["DISPLAY", "XAUTHORITY"]:
+            os.environ[k] = v
+
+def raise_browser_window(engine: str):
+    """Brings the newly launched browser window to the foreground on Display :0."""
+    try:
+        keywords = {
+            "camoufox": ["Camoufox", "Firefox", "Nightly"],
+            "firefox": ["Nightly", "Firefox"],
+            "opera": ["Opera"],
+            "opera_mini": ["Opera"],
+            "chrome": ["Chrome", "Chromium"],
+            "brave": ["Brave"],
+            "msedge": ["Edge"],
+            "webkit": ["MiniBrowser", "WebKit", "Playwright"],
+            "safari_mobile": ["MiniBrowser", "WebKit", "Playwright"],
+            "chrome_mobile": ["Chrome", "Chromium"]
+        }.get(engine.lower().strip(), [engine])
+
+        time.sleep(1.2)
+        env = get_display_env()
+        for kw in keywords:
+            res = subprocess.run(["wmctrl", "-a", kw], env=env, capture_output=True, timeout=2)
+            if res.returncode == 0:
+                break
+    except Exception:
+        pass
 
 def cleanup_profile_locks(profile_dir: str):
-    """Safely clears SingletonLock, SingletonCookie, and SingletonSocket."""
+    """Forcefully terminates existing browser processes using profile_dir and clears lock files."""
     if not profile_dir or not os.path.exists(profile_dir):
         return
+    abs_dir = os.path.abspath(profile_dir)
+    try:
+        subprocess.run(f"pkill -9 -f 'user-data-dir={abs_dir}'", shell=True, capture_output=True, timeout=2)
+    except Exception:
+        pass
     for item in os.listdir(profile_dir):
-        if item.startswith("Singleton"):
+        if item.startswith("Singleton") or item.endswith(".lock") or item == "lockfile":
             fp = os.path.join(profile_dir, item)
             try:
                 if os.path.islink(fp) or os.path.isfile(fp):
@@ -101,39 +192,38 @@ def cleanup_profile_locks(profile_dir: str):
 def find_browser_binary(engine: str) -> Optional[str]:
     """Finds the actual executable path for a given browser engine on the system."""
     engine = engine.lower().strip()
-    candidates = get_candidate_paths()
-    paths = candidates.get(engine, [])
-    for p in paths:
-        if os.path.exists(p):
-            if sys.platform == "win32" or os.access(p, os.X_OK):
-                return p
-    # Fallback to PATH search via shutil.which
-    exe_names = {
-        "chrome": ["chrome.exe", "google-chrome", "chrome", "google-chrome-stable"],
-        "msedge": ["msedge.exe", "microsoft-edge", "msedge"],
-        "brave": ["brave.exe", "brave-browser", "brave"]
-    }
-    for name in exe_names.get(engine, []):
+    if engine == "camoufox":
         try:
-            which_path = shutil.which(name)
-            if which_path and os.path.exists(which_path):
-                return which_path
+            import camoufox.pkgman as pm
+            p = pm.launch_path()
+            if p and os.path.exists(p) and os.access(p, os.X_OK):
+                return str(p)
         except Exception:
             pass
+    paths = CANDIDATE_PATHS.get(engine, [])
+    for p in paths:
+        if os.path.exists(p) and os.access(p, os.X_OK):
+            return p
     return None
 
 def get_available_engines() -> List[str]:
     """Returns a list of browser engines installed and usable on this system."""
     available = []
-    for engine in ["chrome", "msedge", "brave"]:
-        if find_browser_binary(engine):
+    base_engines = ["chrome", "firefox", "camoufox", "opera_mini", "opera", "msedge", "brave", "webkit", "safari_mobile", "chrome_mobile"]
+    for engine in base_engines:
+        if engine == "opera_mini":
+            if find_browser_binary("opera") or find_browser_binary("chrome"):
+                available.append(engine)
+        elif engine in ["webkit", "safari_mobile"]:
+            if find_browser_binary("webkit") or os.path.exists(os.path.expanduser("~/.cache/ms-playwright/webkit-2287/pw_run.sh")):
+                available.append(engine)
+        elif engine == "chrome_mobile":
+            if find_browser_binary("chrome"):
+                available.append(engine)
+        elif find_browser_binary(engine):
             available.append(engine)
     if not available:
-        # On Windows, channel='chrome' and channel='msedge' are standard Playwright channels
-        if sys.platform == "win32":
-            available = ["chrome", "msedge"]
-        else:
-            available.append("chrome")
+        available.append("chrome")
     return available
 
 def resolve_engine(engine_name: str, log_fn=print) -> Tuple[str, Optional[str], Optional[str]]:
@@ -143,14 +233,42 @@ def resolve_engine(engine_name: str, log_fn=print) -> Tuple[str, Optional[str], 
     """
     eng = (engine_name or "chrome").lower().strip()
     
+    if eng == "camoufox":
+        binary = find_browser_binary("camoufox")
+        if binary:
+            return "camoufox", None, binary
+        else:
+            log_fn(f"[BrowserManager] Warning: Camoufox binary not found. Falling back to Firefox.")
+            eng = "firefox"
+
+    if eng == "firefox":
+        binary = find_browser_binary("firefox")
+        return "firefox", None, binary
+
+    if eng in ["webkit", "safari_mobile"]:
+        binary = find_browser_binary("webkit")
+        return eng, None, binary
+
+    if eng == "chrome_mobile":
+        chrome_bin = find_browser_binary("chrome")
+        return "chrome_mobile", "chrome", chrome_bin
+
+    if eng in ["opera", "opera_mini"]:
+        binary = find_browser_binary("opera")
+        if binary:
+            return eng, None, binary
+        else:
+            log_fn(f"[BrowserManager] Opera binary not found. Falling back to Chromium for {eng}.")
+            return eng, "chrome", None
+
     if eng in ["msedge", "edge"]:
         binary = find_browser_binary("msedge")
         if binary:
-            return "msedge", "msedge", binary
-        elif sys.platform == "win32":
-            return "msedge", "msedge", None
+            if binary in ["/usr/bin/microsoft-edge-stable", "/usr/bin/microsoft-edge", "/opt/microsoft/msedge/msedge"]:
+                return "msedge", "msedge", None
+            return "msedge", None, binary
         else:
-            log_fn("[BrowserManager] Warning: Microsoft Edge binary not found. Falling back to Google Chrome.")
+            log_fn(f"[BrowserManager] Warning: Microsoft Edge binary not found. Falling back to Google Chrome.")
             eng = "chrome"
 
     if eng == "brave":
@@ -158,7 +276,7 @@ def resolve_engine(engine_name: str, log_fn=print) -> Tuple[str, Optional[str], 
         if binary:
             return "brave", None, binary
         else:
-            log_fn("[BrowserManager] Warning: Brave Browser binary not found. Falling back to Google Chrome.")
+            log_fn(f"[BrowserManager] Warning: Brave Browser binary not found. Falling back to Google Chrome.")
             eng = "chrome"
 
     # Default: Chrome
@@ -171,12 +289,11 @@ def get_launch_kwargs(
     headless: bool = False,
     permissions: Optional[List[str]] = None,
     extra_args: Optional[List[str]] = None,
+    incognito: bool = False,
     log_fn=print
 ) -> Tuple[Dict[str, Any], str]:
     """
-    Generates the complete kwargs dictionary for p.chromium.launch_persistent_context.
-    Tailors CLI flags specifically for Chrome, Microsoft Edge, or Brave.
-    Returns (kwargs_dict, resolved_engine_name).
+    Generates kwargs dictionary for persistent context launch.
     """
     resolved_engine, channel, executable_path = resolve_engine(engine, log_fn=log_fn)
     
@@ -184,10 +301,26 @@ def get_launch_kwargs(
     if extra_args:
         args.extend(extra_args)
 
+    if incognito:
+        if resolved_engine == "firefox":
+            if "-private-window" not in args:
+                args.append("-private-window")
+        elif resolved_engine in ["opera", "opera_mini"]:
+            if "--private" not in args:
+                args.extend(["--private", "--incognito"])
+        elif resolved_engine == "msedge":
+            if "--inprivate" not in args:
+                args.extend(["--inprivate", "--incognito"])
+        else:
+            if "--incognito" not in args:
+                args.append("--incognito")
+
     if resolved_engine == "brave":
         args.extend(BRAVE_EXTRA_ARGS)
     elif resolved_engine == "msedge":
         args.extend(EDGE_EXTRA_ARGS)
+    elif resolved_engine in ["opera", "opera_mini"]:
+        args.extend(OPERA_EXTRA_ARGS)
 
     kwargs: Dict[str, Any] = {
         "headless": headless,
@@ -196,19 +329,298 @@ def get_launch_kwargs(
         "no_viewport": True
     }
 
+    if resolved_engine == "opera_mini":
+        if "--start-maximized" in args:
+            args.remove("--start-maximized")
+        args.append("--window-size=430,900")
+        kwargs["user_agent"] = OPERA_MINI_USER_AGENT
+        kwargs["viewport"] = OPERA_MINI_VIEWPORT
+        kwargs["is_mobile"] = True
+        kwargs["has_touch"] = True
+        kwargs["no_viewport"] = False
+    elif resolved_engine == "chrome_mobile":
+        if "--start-maximized" in args:
+            args.remove("--start-maximized")
+        args.append("--window-size=430,900")
+        kwargs["user_agent"] = "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36"
+        kwargs["viewport"] = {"width": 412, "height": 839}
+        kwargs["device_scale_factor"] = 2.625
+        kwargs["is_mobile"] = True
+        kwargs["has_touch"] = True
+        kwargs["no_viewport"] = False
+    elif resolved_engine == "opera":
+        kwargs["user_agent"] = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36 OPR/114.0.0.0"
+
+    kwargs["env"] = get_display_env()
+
     if user_data_dir:
         kwargs["user_data_dir"] = os.path.abspath(user_data_dir)
+        if resolved_engine == "chrome" and "user_agent" not in kwargs:
+            try:
+                import fingerprint_manager
+                fp = fingerprint_manager.get_or_create_fingerprint(user_data_dir)
+                kwargs["user_agent"] = fp["user_agent"]
+                kwargs["viewport"] = fp["viewport"]
+                kwargs["no_viewport"] = False
+            except Exception:
+                pass
 
     if permissions:
         kwargs["permissions"] = permissions
 
-    if executable_path and os.path.exists(executable_path):
+    if executable_path:
         kwargs["executable_path"] = executable_path
     elif channel:
         kwargs["channel"] = channel
 
-    log_fn(f"[BrowserManager] Resolved Engine: {resolved_engine.upper()} | Target: {executable_path or channel} | Headless: {headless}")
+    log_fn(f"[BrowserManager] Resolved Engine: {resolved_engine.upper()} | Target: {executable_path or channel} | Incognito: {incognito} | Headless: {headless}")
     return kwargs, resolved_engine
+
+def launch_browser_context(
+    playwright_instance=None,
+    engine: str = "chrome",
+    incognito: bool = True,
+    user_data_dir: Optional[str] = None,
+    headless: bool = False,
+    permissions: Optional[List[str]] = None,
+    extra_args: Optional[List[str]] = None,
+    proxy: Optional[Dict[str, Any]] = None,
+    log_fn=print
+):
+    """
+    Primary, unified browser launcher supporting Chrome, Firefox, Opera, and Opera Mini.
+    Enforces incognito/private browsing mode across all engines when incognito=True.
+    Returns (context, resolved_engine_name).
+    """
+    setup_display_env()
+    eng_clean = (engine or "chrome").lower().strip()
+
+    if not user_data_dir:
+        import tempfile
+        user_data_dir = tempfile.mkdtemp(prefix=f"{eng_clean}_incognito_")
+    os.makedirs(user_data_dir, exist_ok=True)
+    cleanup_profile_locks(user_data_dir)
+
+    # Proxy check if not explicitly provided
+    if proxy is None:
+        try:
+            from stealth_config import get_safe_proxy_kwargs
+            proxy_kw = get_safe_proxy_kwargs()
+            if "proxy" in proxy_kw:
+                proxy = proxy_kw["proxy"]
+                log_fn(f"[BrowserManager] Routing browser via proxy: {proxy.get('server')}")
+        except Exception:
+            pass
+
+    # --- CAMOUFOX LAUNCH PIPELINE ---
+    if eng_clean == "camoufox":
+        import playwright.sync_api
+        try:
+            from camoufox.sync_api import NewBrowser
+        except ImportError:
+            raise RuntimeError("Camoufox package not installed in environment. Run `pip install camoufox`")
+
+        owns_pw = (playwright_instance is None)
+        pw_driver = playwright_instance if (playwright_instance and hasattr(playwright_instance, "firefox")) else playwright.sync_api.sync_playwright().start()
+
+        cf_launch_kw: Dict[str, Any] = {
+            "persistent_context": True,
+            "headless": headless,
+            "user_data_dir": os.path.abspath(user_data_dir),
+            "i_know_what_im_doing": True,
+            "env": get_display_env()
+        }
+        if proxy:
+            cf_launch_kw["proxy"] = proxy
+        if extra_args:
+            cf_launch_kw["args"] = extra_args
+
+        log_fn(f"[BrowserManager] Launching Camoufox Stealth Engine (Incognito: {incognito}, Display: {os.environ.get('DISPLAY')})")
+        context = NewBrowser(pw_driver, **cf_launch_kw)
+
+        # Bring Camoufox window to the foreground on display :0
+        raise_browser_window("camoufox")
+
+        # Safe close wrapper
+        if owns_pw:
+            orig_close = context.close
+            def _safe_close_cf():
+                try:
+                    orig_close()
+                finally:
+                    try: pw_driver.stop()
+                    except Exception: pass
+            context.close = _safe_close_cf
+
+        return context, "camoufox"
+
+    # --- FIREFOX LAUNCH PIPELINE ---
+    if eng_clean == "firefox":
+        import playwright.sync_api
+        owns_pw = (playwright_instance is None)
+        pw_driver = playwright_instance if (playwright_instance and hasattr(playwright_instance, "firefox")) else playwright.sync_api.sync_playwright().start()
+        ff_args = []
+        if extra_args:
+            ff_args.extend(extra_args)
+
+        ff_prefs = dict(FIREFOX_USER_PREFS)
+        if incognito:
+            ff_prefs["browser.privatebrowsing.autostart"] = True
+
+        launch_kw: Dict[str, Any] = {
+            "headless": headless,
+            "args": ff_args,
+            "firefox_user_prefs": ff_prefs,
+            "env": get_display_env()
+        }
+        if user_data_dir:
+            launch_kw["user_data_dir"] = os.path.abspath(user_data_dir)
+        else:
+            import tempfile
+            launch_kw["user_data_dir"] = tempfile.mkdtemp(prefix="firefox_incognito_")
+
+        ff_bin = find_browser_binary("firefox")
+        if ff_bin:
+            launch_kw["executable_path"] = ff_bin
+
+        if proxy:
+            launch_kw["proxy"] = proxy
+
+        log_fn(f"[BrowserManager] Launching Mozilla Firefox (Incognito: {incognito}, Display: {os.environ.get('DISPLAY')})")
+        context = pw_driver.firefox.launch_persistent_context(**launch_kw)
+
+        # Bring Firefox window to the foreground on display :0
+        raise_browser_window("firefox")
+
+        # Apply stealth init script to Firefox
+        context.add_init_script(FIREFOX_STEALTH_JS)
+
+        # Safe close wrapper to ensure playwright runner stops cleanly if we created pw
+        if owns_pw:
+            orig_close = context.close
+            def _safe_close():
+                try:
+                    orig_close()
+                finally:
+                    try: pw_driver.stop()
+                    except Exception: pass
+            context.close = _safe_close
+
+        return context, "firefox"
+
+    # --- WEBKIT / SAFARI LAUNCH PIPELINE (WebKit Desktop & Safari Mobile) ---
+    if eng_clean in ["webkit", "safari_mobile"]:
+        import playwright.sync_api
+        owns_pw = True
+        if playwright_instance and hasattr(playwright_instance, "webkit") and "patchright" not in getattr(playwright_instance, "__module__", ""):
+            pw_driver = playwright_instance
+            owns_pw = False
+        else:
+            pw_driver = playwright.sync_api.sync_playwright().start()
+
+        launch_kw: Dict[str, Any] = {
+            "headless": headless,
+            "env": get_display_env()
+        }
+        if user_data_dir:
+            launch_kw["user_data_dir"] = os.path.abspath(user_data_dir)
+        else:
+            import tempfile
+            launch_kw["user_data_dir"] = tempfile.mkdtemp(prefix=f"{eng_clean}_incognito_")
+
+        if eng_clean == "safari_mobile":
+            device_cfg = {k: v for k, v in pw_driver.devices.get("iPhone 15 Pro Max", {}).items() if k != "default_browser_type"}
+            launch_kw.update(device_cfg)
+
+        if proxy:
+            launch_kw["proxy"] = proxy
+
+        if extra_args:
+            launch_kw["args"] = extra_args
+
+        log_fn(f"[BrowserManager] Launching WebKit/Safari Engine: {eng_clean.upper()} (Incognito: {incognito}, Display: {os.environ.get('DISPLAY')})")
+        context = pw_driver.webkit.launch_persistent_context(**launch_kw)
+
+        raise_browser_window("webkit")
+
+        # Stealth JS for WebKit
+        context.add_init_script(FIREFOX_STEALTH_JS)
+
+        if owns_pw:
+            orig_close = context.close
+            def _safe_close_webkit():
+                try: orig_close()
+                finally:
+                    try: pw_driver.stop()
+                    except Exception: pass
+            context.close = _safe_close_webkit
+
+        return context, eng_clean
+
+    # --- CHROMIUM-BASED LAUNCH PIPELINE (Chrome, Opera, Opera Mini, Brave, Edge, Chrome Mobile) ---
+    import patchright.sync_api
+    pw_driver = playwright_instance or patchright.sync_api.sync_playwright().start()
+    owns_pw = (playwright_instance is None)
+
+    for attempt in range(2):
+        try:
+            if user_data_dir:
+                cleanup_profile_locks(user_data_dir)
+
+            kwargs, resolved_eng = get_launch_kwargs(
+                engine=eng_clean,
+                user_data_dir=user_data_dir,
+                headless=headless,
+                permissions=permissions or ["camera", "microphone"],
+                extra_args=extra_args,
+                incognito=incognito,
+                log_fn=log_fn
+            )
+            if proxy:
+                kwargs["proxy"] = proxy
+
+            context = pw_driver.chromium.launch_persistent_context(**kwargs)
+
+            # Bring browser window to the foreground on display :0
+            raise_browser_window(resolved_eng)
+
+            # Apply stealth init script
+            from stealth_config import apply_stealth_to_context
+            apply_stealth_to_context(context)
+
+            # Apply persistent hardware and device fingerprint if profile directory is provided
+            if user_data_dir:
+                try:
+                    import fingerprint_manager
+                    fp = fingerprint_manager.get_or_create_fingerprint(user_data_dir)
+                    fingerprint_manager.apply_fingerprint_to_context(context, fp)
+                    log_fn(f"[BrowserManager] Applied persistent fingerprint (ID: {fp.get('fingerprint_id')}, OS: {fp.get('os_name')}, Renderer: {fp.get('webgl_renderer', '')[:35]}...)")
+                except Exception as fe:
+                    log_fn(f"[BrowserManager] Notice: Could not apply persistent fingerprint: {fe}")
+
+            if owns_pw:
+                orig_close = context.close
+                def _safe_close_chrom():
+                    try: orig_close()
+                    finally:
+                        try: pw_driver.stop()
+                        except Exception: pass
+                context.close = _safe_close_chrom
+
+            return context, resolved_eng
+
+        except Exception as e:
+            err_str = str(e).lower()
+            if attempt == 0 and ("existing browser session" in err_str or "singleton" in err_str):
+                log_fn(f"[BrowserManager] Cleaning singleton locks and retrying launch...")
+                if user_data_dir:
+                    cleanup_profile_locks(user_data_dir)
+                time.sleep(2.0)
+            else:
+                if owns_pw:
+                    try: pw_driver.stop()
+                    except Exception: pass
+                raise e
 
 def launch_persistent_context_with_fallback(
     playwright_instance,
@@ -220,42 +632,14 @@ def launch_persistent_context_with_fallback(
     extra_args: Optional[List[str]] = None,
     log_fn=print
 ):
-    """
-    Launches a persistent browser context with automatic singleton lock cleanup
-    and fallback to alternative engines (e.g. Edge -> Chrome) if launch fails.
-    Returns (context, actual_resolved_engine).
-    """
-    if fallback_engines is None:
-        fallback_engines = ["chrome"] if engine != "chrome" else ["msedge"]
-
-    candidate_engines = [engine] + [e for e in fallback_engines if e != engine]
-    last_err = None
-
-    for eng in candidate_engines:
-        for attempt in range(2):
-            try:
-                if user_data_dir:
-                    cleanup_profile_locks(user_data_dir)
-                kwargs, resolved_eng = get_launch_kwargs(
-                    engine=eng,
-                    user_data_dir=user_data_dir,
-                    headless=headless,
-                    permissions=permissions,
-                    extra_args=extra_args,
-                    log_fn=log_fn
-                )
-                context = playwright_instance.chromium.launch_persistent_context(**kwargs)
-                return context, resolved_eng
-            except Exception as e:
-                last_err = e
-                err_str = str(e).lower()
-                if attempt == 0 and ("existing browser session" in err_str or "singleton" in err_str):
-                    log_fn(f"[BrowserManager] Notice: Cleaning locks and retrying launch for {eng}...")
-                    if user_data_dir:
-                        cleanup_profile_locks(user_data_dir)
-                    time.sleep(2.0)
-                else:
-                    log_fn(f"[BrowserManager] Failed to launch {eng}: {e}")
-                    break  # Try next engine
-
-    raise RuntimeError(f"All browser launch candidates failed. Last error: {last_err}")
+    """Backwards-compatible launch with fallback wrapper."""
+    return launch_browser_context(
+        playwright_instance=playwright_instance,
+        engine=engine,
+        incognito=True,
+        user_data_dir=user_data_dir,
+        headless=headless,
+        permissions=permissions,
+        extra_args=extra_args,
+        log_fn=log_fn
+    )

@@ -10,11 +10,7 @@ import json
 import random
 import string
 import glob
-try:
-    from PIL import Image, ImageEnhance
-except ImportError:
-    Image = None
-    ImageEnhance = None
+from PIL import Image, ImageEnhance
 
 # Text Variation rules and synonym maps
 PHRASE_VARIATIONS = [
@@ -204,19 +200,21 @@ def get_unique_community_draft(p_id, comm_index, initial_draft, job=None, used_d
                 candidate_pool.extend([x.get("message", "") if isinstance(x, dict) else str(x) for x in td if x])
         except Exception:
             pass
-    elif ("promo" in job_type or "promo" in job_id) and os.path.exists("promo_vault_drafts.json"):
-        try:
-            with open("promo_vault_drafts.json", "r") as pf:
-                pd = json.load(pf)
-                for x in pd:
-                    msg = x.get("message", "") if isinstance(x, dict) else str(x)
-                    if msg:
-                        # Re-format with profile's specific link if present
-                        if link_in_initial:
-                            msg = format_promo_message(msg, link_in_initial, clean=is_clean)
-                        candidate_pool.append(msg)
-        except Exception:
-            pass
+    elif ("promo" in job_type or "promo" in job_id):
+        target_vault = "multilink_vault_drafts.json" if (job.get("clean_links") or job.get("multi_links")) and os.path.exists("multilink_vault_drafts.json") else "promo_vault_drafts.json"
+        if os.path.exists(target_vault):
+            try:
+                with open(target_vault, "r", encoding="utf-8") as pf:
+                    pd = json.load(pf)
+                    for x in pd:
+                        msg = x.get("message", "") if isinstance(x, dict) else str(x)
+                        if msg:
+                            # Re-format with profile's specific link if present
+                            if link_in_initial:
+                                msg = format_promo_message(msg, link_in_initial, clean=is_clean)
+                            candidate_pool.append(msg)
+            except Exception:
+                pass
     elif os.path.exists("saved_drafts.json"):
         try:
             with open("saved_drafts.json", "r") as sf:
@@ -284,7 +282,7 @@ def get_unique_community_media(p_id, comm_index, initial_media_path, used_media=
 
     # If no other media file exists in vaults:
     # For images, create a unique copy with subtle 1px adjustment and altered hash
-    if is_image and Image is not None:
+    if is_image:
         try:
             os.makedirs("temp_uploads", exist_ok=True)
             safe_name = os.path.basename(initial_media_path)
@@ -295,9 +293,8 @@ def get_unique_community_media(p_id, comm_index, initial_media_path, used_media=
                 if w > 10 and h > 10:
                     im = im.crop((0, 0, w - 1, h - 1))
                 # Micro-tweak brightness by 0.2%
-                if ImageEnhance is not None:
-                    enhancer = ImageEnhance.Brightness(im)
-                    im = enhancer.enhance(1.002)
+                enhancer = ImageEnhance.Brightness(im)
+                im = enhancer.enhance(1.002)
                 im.save(out_path, quality=95)
             used_media.add(out_path)
             return out_path

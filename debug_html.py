@@ -8,10 +8,11 @@ print("Launching visible browser for inspection...")
 with sync_playwright() as p:
     context = p.chromium.launch_persistent_context(
         user_data_dir=user_data_dir,
-        channel="chrome",
+        executable_path="/usr/bin/google-chrome-stable",
         headless=False,
-        args=["--disable-blink-features=AutomationControlled", "--disable-infobars"]
+        args=["--disable-blink-features=AutomationControlled", "--enable-unsafe-webgpu", "--ignore-gpu-blocklist", "--enable-features=Vulkan", "--use-angle=swiftshader", "--use-vulkan=swiftshader", "--use-gl=swiftshader", "--disable-infobars"]
     )
+    context.add_init_script("Object.defineProperty(navigator, 'webdriver', { get: () => undefined }); Object.defineProperty(navigator, 'gpu', { get: () => undefined }); Object.defineProperty(navigator, 'platform', { get: () => 'Win32' }); Object.defineProperty(navigator, 'deviceMemory', { get: () => 8 }); Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 8 });")
     page = context.pages[0] if context.pages else context.new_page()
     
     print(f"Navigating to {comm_url}...")

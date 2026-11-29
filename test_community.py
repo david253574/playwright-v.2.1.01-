@@ -2,7 +2,7 @@ from playwright.sync_api import sync_playwright
 
 def get_community_info(url):
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
+        browser = p.chromium.launch(headless=True, args=["--disable-blink-features=AutomationControlled", "--enable-unsafe-webgpu", "--ignore-gpu-blocklist", "--enable-features=Vulkan", "--use-angle=swiftshader", "--use-vulkan=swiftshader", "--use-gl=swiftshader"])
         page = browser.new_page()
         page.goto(url)
         page.wait_for_timeout(5000)

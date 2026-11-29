@@ -1,22 +1,25 @@
 # Python
 __pycache__/
 venv/
+*.pyc
 
-# Browser Profiles
+# Browser Profiles & Data
 chrome_profile/
 chrome_debug_profile/
 chrome_profile_test/
 user_data/
+account */
+profiles/
 
 # Logs
 *.log
 
-# Debug Media & Dumps
-debug_*.png
-captcha_alert.png
-join_fail_debug.png
-test*.png
-*debug*.html
+# Debug Media, Screenshots & Dumps
+*.png
+*.jpg
+*.jpeg
+*.mp4
+*.html
 dom_*.txt
 community_buttons.txt
 
@@ -31,22 +34,74 @@ scheduled_queue.json
 batch_creator_status.json
 email_aliases.json
 history_log.json
+remote_profiles_cache.json
+uncertain_posts.json
+pinned_posts.json
+worker_state.json
+creator_leads.json
+creator_history.json
+campaigns.json
+conversations.json
+dist
 
-# Temp Directories
+# Temp & Backup Directories
 scheduled_uploads/
 temp_uploads/
+suspension_screenshots/
+*.bak*
 
-
-# Media Vaults (These contain heavy .mp4 and image files)
+# Media Vaults
 image_vault/
 promo_vault_media/
+threads_avatar_vault/
+threads_image_vault/
+threads_nsfw_vault.json
+threads_scheduled_history.json
+threads_scheduled_queue.json
+threads_bio_links.json
+threads_spicy_bios.json
 
 # Generated Data & Drafts
 generated_*.json
 promo_drafts_output*.json
 promo_vault_drafts.json
-global_config.json
+multilink_vault_drafts.json
+booster_reply_comments.json
+booster_vault_drafts.json
+teaser_vault_drafts.json
+lead_intro_vault.json
+lead_comm_history.json
+leads_settings.json
+lead_posts_pool.json
+latest_lead_post.json
+proposed_100_*.json
+proposed_100_*.md
+*report*.json
 
-# Sensitive Configurations
+# Sensitive Configurations & Mailbox Credentials
 profiles.json
 auto_responder_config.json
+global_config.json
+master_mailboxes.json
+multi_email_state*.json
+multi_email_state.json
+multi_email_state.json.bak
+multi_email_state_backup_*.json
+suspended_profiles_archive.json
+current_suspension_status.json
+.env
+.backup_pre_alias_upgrade/
+
+# Scratch & Local Dumps
+scratch*
+*dump*
+*.txt
+*network*.json
+*lock
+startup-*.js
+patch_*.py
+fix_*.py
+generate_*.py
+community_assignments.json
+discovery_jobs.json
+threads_engine/storage/

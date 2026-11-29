@@ -4,7 +4,126 @@ import random
 
 NAMES_VAULT_FILE = "female_names_vault.json"
 BIOS_VAULT_FILE = "female_bios_vault.json"
-DEFAULT_WEBSITE = "https://getmysocial.com/uwuscrettt"
+DEFAULT_WEBSITE = "https://t.me/amyjoyride"
+AMY_PHOTOS_DIR = "/home/david/Desktop/amyphotos"
+
+AMY_PROMO_LINKS = [
+    "https://telegram.me/amyjoyride",
+    "https://t.me/amyjoyride",
+    "t.me/amyjoyride"
+]
+
+def parse_urls(text):
+    """
+    Parses and extracts individual URLs from text or a list, seamlessly handling
+    concatenated/smashed URLs (e.g. 'https://url1https://url2'), newlines, commas, or spaces.
+    """
+    if not text:
+        return []
+    import re
+    if isinstance(text, (list, tuple)):
+        urls = []
+        for item in text:
+            urls.extend(parse_urls(item))
+        return urls
+    
+    parts = re.split(r"(?=https?://)|[\s,]+", str(text).strip())
+    clean = []
+    for p in parts:
+        p = p.strip()
+        if p.startswith("http://") or p.startswith("https://"):
+            clean.append(p)
+    return clean
+
+def get_amy_promo_links():
+    """Returns a list of Amy promo links from disk if configured, or default list."""
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    bio_links_file = os.path.join(base_dir, "threads_bio_links.json")
+    if os.path.exists(bio_links_file):
+        try:
+            with open(bio_links_file, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if isinstance(data, list) and data:
+                    parsed = [u.strip() for u in data if u.strip().startswith("http")]
+                    if parsed:
+                        return parsed
+        except Exception:
+            pass
+    return list(AMY_PROMO_LINKS)
+
+def get_random_amy_website(account_idx=None, custom_urls=None):
+    """
+    Picks a promo website for an Amy profile.
+    If custom_urls is provided, uses that pool. Otherwise uses get_amy_promo_links().
+    If account_idx is provided (1-based int > 0), cycles through deterministically.
+    Otherwise picks randomly (reshuffled).
+    """
+    if custom_urls:
+        if isinstance(custom_urls, (str, list, tuple)):
+            pool = parse_urls(custom_urls)
+        else:
+            pool = []
+    else:
+        pool = []
+
+    if not pool:
+        pool = get_amy_promo_links()
+    if not pool:
+        pool = [DEFAULT_WEBSITE]
+
+    if account_idx is not None and isinstance(account_idx, int) and account_idx > 0:
+        return pool[(account_idx - 1) % len(pool)]
+    return random.choice(pool)
+
+
+AMY_LAST_NAMES = [
+    "Rose", "Brooks", "Taylor", "Miller", "Davis", "Wilson",
+    "Anderson", "Thomas", "Moore", "Jackson", "Martin", "Lee",
+    "Harris", "Clark", "Lewis", "Walker", "Hall", "Allen", "Young", "Scott"
+]
+
+def get_amy_name():
+    """Generates a realistic display name with 'Amy' as the first name."""
+    return f"Amy {random.choice(AMY_LAST_NAMES)}"
+
+def is_amy_profile(profile_obj):
+    """
+    Checks whether a profile represents an 'Amy' account.
+    Returns True if display_name, username, or name matches 'Amy' (case-insensitive).
+    """
+    if not profile_obj or not isinstance(profile_obj, dict):
+        return False
+    import re
+    dname = str(profile_obj.get("display_name", "")).strip()
+    uname = str(profile_obj.get("username", "")).strip()
+    name = str(profile_obj.get("name", "")).strip()
+
+    if bool(re.search(r'\bamy\b', dname, re.I)) or dname.lower().startswith("amy"):
+        return True
+    if uname.lower().startswith("amy") or bool(re.search(r'\bamy\b', uname, re.I)):
+        return True
+    if bool(re.search(r'\bamy\b', name, re.I)) or name.lower().startswith("amy"):
+        return True
+    return False
+
+def get_amy_photos():
+    """Scans and returns all valid image files from the amyphotos directory."""
+    if os.path.exists(AMY_PHOTOS_DIR):
+        return sorted([
+            os.path.join(AMY_PHOTOS_DIR, f)
+            for f in os.listdir(AMY_PHOTOS_DIR)
+            if f.lower().endswith(('.png', '.jpg', '.jpeg', '.webp')) and os.path.isfile(os.path.join(AMY_PHOTOS_DIR, f))
+        ])
+    return []
+
+def get_random_amy_photo(account_idx=None):
+    """Picks a photo from amyphotos, optionally cycling by account index."""
+    photos = get_amy_photos()
+    if not photos:
+        return None
+    if account_idx is not None and isinstance(account_idx, int) and account_idx > 0:
+        return photos[(account_idx - 1) % len(photos)]
+    return random.choice(photos)
 
 DEFAULT_FEMALE_NAMES = [
     "Chloe", "Mia", "Sophia", "Hailey", "Emma",

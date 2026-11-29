@@ -56,7 +56,7 @@ def update_file(filepath):
     final_lines = []
     for line in cleaned_lines:
         final_lines.append(line)
-        if "page = context.new_page()" in line or "page = context.pages[0] if context.pages else context.new_page()" in line:
+        if "Object.defineProperty(navigator" in line:
             indent = line[:len(line) - len(line.lstrip())]
             final_lines.append(new_injection.format(indent=indent).lstrip('\n'))
             

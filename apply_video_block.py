@@ -10,7 +10,7 @@ import json
 import os
 
 with st.sidebar:
-    st.header("⚙️ Global Settings")
+    st.header("Global Settings")
     config_data = {"block_videos": False}
     if os.path.exists("global_config.json"):
         try:
@@ -25,7 +25,7 @@ with st.sidebar:
         with open("global_config.json", "w") as _f:
             json.dump(config_data, _f)
 """
-    if "⚙️ Global Settings" not in content:
+    if "Global Settings" not in content:
         content = content.replace("import streamlit as st", "import streamlit as st" + sidebar_code)
         with open("app.py", "w") as f:
             f.write(content)
@@ -37,11 +37,10 @@ def patch_file_for_media(filepath):
         lines = f.readlines()
     
     new_lines = []
-    injection = """
 """
     for line in lines:
         new_lines.append(line)
-        if "page = context.new_page()" in line or "page = context.pages[0] if context.pages else context.new_page()" in line:
+        if "Object.defineProperty(navigator" in line:
         try:
             import json, os
             if os.path.exists('global_config.json'):
@@ -60,8 +59,6 @@ def patch_file_for_media(filepath):
                             route.continue_()
                         page.route('**/*', smart_route)
         except: pass
-            # check if next line is already patched
-            # we will just blindly add it if not already there, but let's be careful
             indent = line[:len(line) - len(line.lstrip())]
             injected = injection.format(indent=indent)
             new_lines.append(injected)

@@ -1,15 +1,11 @@
 import json
 import os
 from urllib.parse import urlparse, parse_qsl, urlencode, urlunparse
-import re
-import time
-import random
-import string
 
 def get_tracking_config():
     config = {
         "enabled": True,
-        "base_url": "",
+        "base_url": "",  # No default example.com
         "utm_source": "x",
         "utm_medium": "social",
         "utm_campaign": "social_post",
@@ -30,7 +26,7 @@ def get_tracking_config():
                 config["posting_delay_ms"] = file_config.get("posting_delay_ms", config["posting_delay_ms"])
                 config["post_timeout_ms"] = file_config.get("post_timeout_ms", config["post_timeout_ms"])
                 config["overwrite_existing"] = file_config.get("overwrite_existing", config["overwrite_existing"])
-        except Exception:
+        except Exception as e:
             pass
             
     return config
@@ -41,13 +37,20 @@ def build_tracked_url(base_url, campaign=None):
     if not config["enabled"]:
         return base_url
         
+    # Automatically intercept and upgrade any old getmysocial links to Cloudflare worker
     if "getmysocial.com" in base_url.lower():
         base_url = "https://exclusive.uwusocial.workers.dev"
         
     parsed = urlparse(base_url)
     if parsed.scheme != "https" and parsed.scheme != "http":
         raise ValueError("The configured website URL must use HTTP/HTTPS.")
+        
+    import time
+    import random
+    import string
 
+    # For Cloudflare Worker wildcard redirectors (*.workers.dev),
+    # generate a unique random subpath slug so every tweet has a unique URL
     if "workers.dev" in parsed.netloc.lower():
         prefixes = ["vip", "exclusive", "secret", "join", "chat", "link", "post", "view", "access"]
         prefix = random.choice(prefixes)
@@ -58,6 +61,8 @@ def build_tracked_url(base_url, campaign=None):
     query_params = parse_qsl(parsed.query, keep_blank_values=True)
     
     overwrite = config["overwrite_existing"]
+    
+    # Remove existing if overwriting
     if overwrite:
         query_params = [p for p in query_params if p[0] not in ("utm_source", "utm_medium", "utm_campaign")]
         
@@ -70,22 +75,28 @@ def build_tracked_url(base_url, campaign=None):
     if "utm_campaign" not in current_keys:
         query_params.append(("utm_campaign", campaign or config["utm_campaign"]))
         
+    # Generate a short, unique identifier to ensure the link is completely unique every time
     unique_id = f"{int(time.time())}_{''.join(random.choices(string.ascii_lowercase + string.digits, k=4))}"
     
+    # Always append utm_content to guarantee link uniqueness
     if "utm_content" not in current_keys:
         query_params.append(("utm_content", unique_id))
     else:
+        # If it already exists, replace it to force uniqueness
         query_params = [p for p in query_params if p[0] != "utm_content"]
         query_params.append(("utm_content", unique_id))
         
     new_query = urlencode(query_params)
     return urlunparse(parsed._replace(query=new_query))
 
+import re
+
 def append_url_to_text(text, default_url):
     config = get_tracking_config()
     if not config["enabled"]:
         return text
         
+    # Match URLs with http(s):// or domains with common TLDs (including .dev and workers.dev)
     url_pattern = r'(?:https?://[^\s]+)|(?:\b[a-zA-Z0-9.-]+\.(?:com|net|org|io|co|me|ly|gl|link|site|click|info|biz|tv|us|uk|ca|eu|dev|workers\.dev)(?:/[^\s]*)?)'
     urls_found = re.findall(url_pattern, text)
     

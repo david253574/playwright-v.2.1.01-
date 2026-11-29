@@ -59,19 +59,28 @@ def poll_gmail_for_twitter_code(base_email, app_password, timeout_seconds=120, l
     return None
 
 class BatchAccountRunner:
-    _instance = None
     _lock = threading.Lock()
 
     @classmethod
     def get_instance(cls):
+        import sys
         with cls._lock:
-            if cls._instance is None:
-                cls._instance = BatchAccountRunner()
-            return cls._instance
+            old_inst = getattr(sys, "_global_batch_account_runner", None)
+            if old_inst is None or getattr(old_inst, "__class__", None) is not cls:
+                new_inst = cls()
+                if old_inst and hasattr(old_inst, "state"):
+                    try:
+                        with old_inst.state_lock:
+                            new_inst.state = dict(old_inst.state)
+                    except Exception:
+                        pass
+                sys._global_batch_account_runner = new_inst
+            return sys._global_batch_account_runner
 
     def __init__(self):
         self.thread = None
         self.stop_requested = threading.Event()
+        self.skip_cooldown_event = threading.Event()
         self.state_lock = threading.RLock()
         self.active_session = None
         self.state = self._load_persisted_state()
@@ -155,7 +164,8 @@ class BatchAccountRunner:
             return dict(self.state)
 
     def is_active(self):
-        return self.state.get("is_running", False)
+        thread_alive = self.thread is not None and self.thread.is_alive()
+        return thread_alive or self.state.get("is_running", False)
 
     def submit_verification_code(self, code):
         """Passes the user-entered 6-digit code into the running session."""
@@ -187,6 +197,15 @@ class BatchAccountRunner:
         if self.active_session:
             try: self.active_session.cancel()
             except Exception: pass
+
+        curr_acc = self.state.get("current_account_id")
+        if curr_acc:
+            try:
+                import subprocess
+                abs_dir = os.path.abspath(f"./user_data/{curr_acc}")
+                subprocess.run(f"pkill -9 -f '.*--user-data-dir={abs_dir}'", shell=True, capture_output=True, timeout=2)
+            except Exception:
+                pass
             
         with self.state_lock:
             self.state["is_running"] = False
@@ -195,13 +214,46 @@ class BatchAccountRunner:
             self.state["next_run_timestamp"] = None
             self._save_state()
 
+    def reset_cooldown(self):
+        """Immediately skips any active cooldown timer and resets all master mailboxes to READY."""
+        self.skip_cooldown_event.set()
+        with self.state_lock:
+            self.state["next_run_timestamp"] = None
+            self.state["cooldown_seconds_total"] = 0
+            if self.state.get("current_phase") == "cooldown":
+                if self.state.get("is_running"):
+                    self.state["current_phase"] = "starting"
+                    self.state["status_message"] = "Cooldown reset by user. Resuming creation immediately..."
+                else:
+                    self.state["current_phase"] = "idle"
+                    self.state["status_message"] = "Cooldown reset by user. Ready to start."
+            self._save_state()
+
+        try:
+            import multi_email_manager
+            multi_email_manager.reset_all_master_cooldowns()
+        except Exception:
+            pass
+        return True, "Cooldown successfully reset."
+
     def start_batch(self, count=3, base_interval_mins=60, jitter_mins=10,
                     method="herosms", base_email="davidosili93@gmail.com",
                     strategy="dot", use_female_vault=True,
                     website_url="https://getmysocial.com/uwuscrettt",
-                    gmail_app_password="", rotate_vpn=False, max_retries=3, browser_engine="chrome"):
+                    gmail_app_password="", rotate_vpn=False, max_retries=3, browser_engine="chrome",
+                    incognito=True, **kwargs):
         if self.is_active():
             return False, "A batch creation run is already in progress."
+
+        if method == "multi_alias_file":
+            try:
+                import multi_email_manager
+                multi_sched = multi_email_manager.MultiMasterScheduler()
+                summ = multi_sched.get_summary()
+                if summ.get("total_pending", 0) == 0:
+                    return False, "Cannot start batch: The Multi-Master Alias Queue has 0 pending aliases. Please upload or import your aliases file first."
+            except Exception as e:
+                return False, f"Scheduler validation error: {e}"
 
         if os.path.exists("batch_creator.stop"):
             try: os.remove("batch_creator.stop")
@@ -216,6 +268,7 @@ class BatchAccountRunner:
                 "base_email": base_email.strip(),
                 "strategy": strategy,
                 "browser_engine": browser_engine,
+                "incognito": bool(kwargs.get("incognito", incognito)),
                 "target_count": int(count),
                 "max_retries": int(max_retries),
                 "completed_count": 0,
@@ -239,26 +292,42 @@ class BatchAccountRunner:
         self.thread = threading.Thread(
             target=self._run_loop,
             args=(count, base_interval_mins, jitter_mins, method, base_email, strategy,
-                  use_female_vault, website_url, gmail_app_password, rotate_vpn, max_retries, browser_engine),
+                  use_female_vault, website_url, gmail_app_password, rotate_vpn, max_retries, browser_engine, incognito),
+            kwargs=kwargs,
             daemon=True
         )
         self.thread.start()
         return True, "Batch account creator started."
 
     def _run_loop(self, total_count, base_interval, jitter, method, base_email, strategy,
-                  use_vault, website, gmail_app_password, rotate_vpn, max_retries=3, browser_engine="chrome"):
+                  use_vault, website, gmail_app_password, rotate_vpn, max_retries=3, browser_engine="chrome", incognito=True, **kwargs):
         max_retries = max(1, int(max_retries))
         self.log(f"=== Starting Paced Batch Account Creator ===")
-        self.log(f"Method: {method.upper()} | Target: {total_count} account(s) | Browser Engine: {browser_engine.upper()} | Retries on Failure: {max_retries}")
+        self.log(f"Method: {method.upper()} | Target: {total_count} account(s) | Browser Engine: {browser_engine.upper()} (Incognito: {incognito}) | Retries on Failure: {max_retries}")
         self.log(f"Base Email: {base_email} (Strategy: {strategy}) | Interval: {base_interval}m (±{jitter}m)")
 
         import importlib
+        import browser_manager
+        importlib.reload(browser_manager)
         import account_creator
         importlib.reload(account_creator)
         import account_creator_email
         importlib.reload(account_creator_email)
         import email_alias_manager
         import female_profile_vault
+
+        multi_sched = None
+        if method == "multi_alias_file":
+            try:
+                import multi_email_manager
+                importlib.reload(multi_email_manager)
+                import imap_code_extractor
+                importlib.reload(imap_code_extractor)
+                cooldown_sec_param = int(kwargs.get("multi_email_cooldown", 3600))
+                multi_sched = multi_email_manager.MultiMasterScheduler(cooldown_seconds=cooldown_sec_param)
+                self.log(f"[Multi-Master Scheduler] Initialized with {len(multi_sched.masters)} master mailboxes (cooldown: {cooldown_sec_param // 60}m).")
+            except Exception as me_err:
+                self.log(f"[Multi-Master Scheduler] Error loading scheduler: {me_err}")
 
         try:
             for idx in range(1, total_count + 1):
@@ -270,7 +339,58 @@ class BatchAccountRunner:
                 
                 # Determine email alias if email method
                 target_alias = None
-                if method == "email_alias":
+                chosen_master = None
+                active_base_email = base_email
+                active_app_pass = gmail_app_password
+                active_imap_server = "imap.gmail.com"
+                active_imap_port = 993
+
+                if method == "multi_alias_file" and multi_sched:
+                    chosen_alias = None
+                    m_info = None
+                    while not self.stop_requested.is_set() and not os.path.exists("batch_creator.stop"):
+                        chosen_alias, chosen_master, m_info, wait_sec = multi_sched.get_next_eligible_alias(shuffle=True)
+                        if chosen_alias:
+                            break
+                        if wait_sec:
+                            wait_m = wait_sec // 60
+                            wait_s = wait_sec % 60
+                            self.log(f"[Multi-Master Cooldown] All master mailboxes on 1-hour cooldown. Next slot ({chosen_master}) unlocks in {wait_m}m {wait_s}s...")
+                            with self.state_lock:
+                                self.state["current_phase"] = "cooldown"
+                                self.state["status_message"] = f"All master mailboxes on cooldown. Next slot ({chosen_master}) unlocks in {wait_m}m {wait_s}s..."
+                                self.state["next_run_timestamp"] = time.time() + wait_sec
+                                self.state["cooldown_seconds_total"] = wait_sec
+                                self._save_state()
+                            for _ in range(min(wait_sec, 15)):
+                                if self.stop_requested.is_set() or os.path.exists("batch_creator.stop"):
+                                    break
+                                if self.skip_cooldown_event.is_set():
+                                    self.skip_cooldown_event.clear()
+                                    self.log("Cooldown skipped by user. Re-checking master mailboxes immediately...")
+                                    break
+                                time.sleep(1)
+                        else:
+                            self.log("[Multi-Master Queue] All pending aliases across all master mailboxes have been exhausted.")
+                            break
+
+                    if not chosen_alias:
+                        self.log("No further eligible aliases to provision. Stopping batch run.")
+                        break
+
+                    multi_sched.reserve_alias_for_creation(chosen_alias, chosen_master)
+                    target_alias = chosen_alias
+                    active_base_email = chosen_master
+                    vault_live = multi_email_manager.load_master_vault()
+                    active_app_pass = m_info.get("password", "") or vault_live.get(active_base_email, {}).get("password", "")
+                    active_imap_server = m_info.get("imap_server") or vault_live.get(active_base_email, {}).get("imap_server", "imap.gmail.com")
+                    active_imap_port = m_info.get("imap_port") or vault_live.get(active_base_email, {}).get("imap_port", 993)
+                    if not active_app_pass:
+                        self.log(f"[Multi-Master Warning] Master '{active_base_email}' has no IMAP App Password saved in vault. Auto-OTP extraction will be unavailable until saved.")
+                    else:
+                        self.log(f"[Multi-Master Scheduler] Assigned alias: '{target_alias}' under master '{active_base_email}' (IMAP auto-extraction ready, 1-hr cooldown active)")
+
+                elif method == "email_alias":
                     target_alias = email_alias_manager.get_or_create_alias_for_account(
                         acc_id, base_email=base_email, strategy=strategy
                     )
@@ -300,14 +420,47 @@ class BatchAccountRunner:
                     if target_alias and attempt == 1:
                         self.log(f"Target Email Alias: {target_alias} (Forwarding to: {base_email})")
 
-                    # Profile blueprint
-                    if use_vault:
-                        disp_name = female_profile_vault.get_random_female_name()
-                        bio_text = female_profile_vault.get_random_female_bio()
+                    # First-half Amy naming logic (e.g. 10 accounts -> first 5 get Amy as first name)
+                    is_amy_half = idx <= ((total_count + 1) // 2)
+
+                    if is_amy_half:
+                        disp_name = female_profile_vault.get_amy_name()
+                        if use_vault:
+                            bio_text = female_profile_vault.get_random_female_bio()
+                        else:
+                            bio_text = None
+                        rand_p = account_creator.generate_random_profile(first_name="Amy")
+                        custom_user = rand_p["username"]
+                        self.log(f"First-half Amy allocation active [{idx}/{total_count}]: Name='{disp_name}', Handle='@{custom_user}'")
                     else:
+                        if use_vault:
+                            disp_name = female_profile_vault.get_random_female_name()
+                            bio_text = female_profile_vault.get_random_female_bio()
+                        else:
+                            rand_p = account_creator.generate_random_profile()
+                            disp_name = rand_p["name"]
+                            bio_text = None
                         rand_p = account_creator.generate_random_profile()
-                        disp_name = rand_p["name"]
-                        bio_text = None
+                        custom_user = None
+
+                    # Pick avatar photo from /home/david/Desktop/amyphotos
+                    avatar_file = female_profile_vault.get_random_amy_photo(account_idx=idx)
+                    if avatar_file:
+                        self.log(f"Assigned Profile Photo for {acc_id}: {os.path.basename(avatar_file)}")
+
+                    # Determine Promo Website (rotate/reshuffle Amy links for Amy accounts)
+                    parsed_urls = female_profile_vault.parse_urls(website) if website else []
+                    if is_amy_half:
+                        # If user passed custom URLs that are not the generic fallback, prioritize them; else use Amy promo links pool
+                        is_generic = (parsed_urls == ["https://getmysocial.com/uwuscrettt"])
+                        custom_pool = parsed_urls if (parsed_urls and not is_generic) else None
+                        target_website = female_profile_vault.get_random_amy_website(account_idx=idx, custom_urls=custom_pool)
+                        self.log(f"Assigned Amy Promo Website for {acc_id} [{idx}/{total_count}]: {target_website}")
+                    else:
+                        if parsed_urls:
+                            target_website = parsed_urls[(idx - 1) % len(parsed_urls)]
+                        else:
+                            target_website = website or ""
 
                     # Optional VPN rotate
                     if rotate_vpn:
@@ -319,28 +472,38 @@ class BatchAccountRunner:
                         except Exception as ve:
                             self.log(f"VPN rotation note: {ve}")
 
-                    # Determine browser engine (direct or rotation)
+                    # Determine browser engine (direct, rotation, or multi/tri-browser sequence)
                     import browser_manager
                     available_engines = browser_manager.get_available_engines()
-                    if browser_engine in ["auto", "rotate"]:
+                    if browser_engine in ["multi_sequence", "full_sequence", "all_sequence"]:
+                        multi_list = ["chrome", "firefox", "camoufox", "brave", "msedge", "opera_mini", "webkit", "safari_mobile", "chrome_mobile"]
+                        current_engine = multi_list[(idx - 1) % len(multi_list)]
+                    elif browser_engine in ["tri_sequence", "tri_rotate"]:
+                        multi_list = ["chrome", "firefox", "opera_mini"]
+                        current_engine = multi_list[(idx - 1) % len(multi_list)]
+                    elif browser_engine in ["auto", "rotate"]:
                         current_engine = available_engines[(idx - 1) % len(available_engines)]
                     else:
                         current_engine = browser_engine
-                    self.log(f"Assigned Browser Engine for {acc_id}: {current_engine.upper()}")
+                    self.log(f"Assigned Browser Engine for {acc_id} [{idx}/{total_count}]: {current_engine.upper()} (Incognito: {incognito})")
 
                     # --- EXECUTION: EMAIL ALIAS STRATEGY ---
-                    if method == "email_alias":
+                    if method in ["email_alias", "multi_alias_file"]:
                         session = account_creator_email.EmailRegistrationSession(
                             account_id=acc_id,
-                            base_email=base_email,
+                            base_email=active_base_email,
+                            alias_email=target_alias,
                             strategy=strategy,
                             custom_name=disp_name,
+                            custom_username=custom_user,
                             custom_bio=bio_text,
-                            custom_website=website,
+                            custom_website=target_website,
+                            custom_avatar=avatar_file,
                             auto_vault=use_vault,
-                            use_herosms_fallback=True,
-                            use_cdp=(current_engine == "chrome"),
+                            use_herosms_fallback=False,
+                            use_cdp=False,
                             browser_engine=current_engine,
+                            incognito=incognito,
                             log_fn=self.log
                         )
                         self.active_session = session
@@ -357,7 +520,7 @@ class BatchAccountRunner:
                         # Monitor session
                         imap_attempted = False
                         while (session.thread and session.thread.is_alive()) and session.status not in ["success", "failed", "cancelled"]:
-                            if self.stop_requested.is_set():
+                            if self.stop_requested.is_set() or os.path.exists("batch_creator.stop"):
                                 session.cancel()
                                 break
 
@@ -377,12 +540,26 @@ class BatchAccountRunner:
                                     self._save_state()
 
                                 # Check IMAP auto-extraction if app password provided
-                                if gmail_app_password and not imap_attempted and session.code_type == "email":
+                                effective_pass = active_app_pass or gmail_app_password
+                                if effective_pass and not imap_attempted and session.code_type == "email":
                                     imap_attempted = True
-                                    self.log("IMAP: Attempting automatic verification code extraction from Gmail...")
-                                    extracted_code = poll_gmail_for_twitter_code(
-                                        base_email, gmail_app_password, timeout_seconds=60, log_fn=self.log
-                                    )
+                                    if method == "multi_alias_file":
+                                        import imap_code_extractor
+                                        self.log(f"IMAP: Checking master inbox '{active_base_email}' for code sent to '{target_alias}'...")
+                                        extracted_code = imap_code_extractor.fetch_twitter_verification_code(
+                                            master_email=active_base_email,
+                                            app_password=active_app_pass,
+                                            target_alias=target_alias,
+                                            imap_server=active_imap_server,
+                                            imap_port=active_imap_port,
+                                            timeout_seconds=90,
+                                            log_fn=self.log
+                                        )
+                                    else:
+                                        self.log("IMAP: Attempting automatic verification code extraction from Gmail...")
+                                        extracted_code = poll_gmail_for_twitter_code(
+                                            base_email, gmail_app_password, timeout_seconds=60, log_fn=self.log
+                                        )
                                     if extracted_code:
                                         session.provide_verification_code(extracted_code)
                             elif session.status_detail:
@@ -397,17 +574,26 @@ class BatchAccountRunner:
 
                         # Wait for background thread to cleanly exit before evaluating outcome or retrying
                         if session.thread and session.thread.is_alive():
-                            session.thread.join(timeout=8)
+                            session.thread.join(timeout=15)
+                            if session.thread.is_alive():
+                                session.cancel()
+                                session.thread.join(timeout=5)
 
                         if session.status == "success":
                             created_profile = session.result_profile
                             break
+                        elif session.status == "cancelled" or self.stop_requested.is_set() or os.path.exists("batch_creator.stop") or account_creator_email.is_browser_closed_error(session.error_message):
+                            self.log(f"[Batch Runner] Registration for {acc_id} was cancelled or browser was closed by user. Halting retry attempts.")
+                            break
                         else:
                             last_err = session.error_message or session.status
                             self.log(f"[Attempt {attempt}/{max_retries}] Session failed for {acc_id}: {last_err}")
-                            if attempt < max_retries and not self.stop_requested.is_set():
+                            if attempt < max_retries and not self.stop_requested.is_set() and not os.path.exists("batch_creator.stop"):
                                 self.log(f"Cooling down 15 seconds before retry attempt {attempt + 1}/{max_retries} for {acc_id}...")
-                                time.sleep(15)
+                                for _ in range(15):
+                                    if self.stop_requested.is_set() or os.path.exists("batch_creator.stop"):
+                                        break
+                                    time.sleep(1)
 
                     # --- EXECUTION: HEROSMS STRATEGY ---
                     else:
@@ -415,24 +601,57 @@ class BatchAccountRunner:
                             created_profile = account_creator.create_twitter_account(
                                 custom_id=acc_id,
                                 custom_name=disp_name,
+                                custom_username=custom_user,
                                 bio=bio_text,
-                                website=website,
+                                website=target_website,
+                                avatar_path=avatar_file,
                                 log_fn=self.log,
-                                browser_engine=current_engine
+                                browser_engine=current_engine,
+                                incognito=incognito
                             )
                             if created_profile:
                                 break
+                            elif self.stop_requested.is_set() or os.path.exists("batch_creator.stop"):
+                                self.log(f"[Batch Runner] Registration for {acc_id} was cancelled by user.")
+                                break
                             else:
-                                if attempt < max_retries and not self.stop_requested.is_set():
+                                if attempt < max_retries and not self.stop_requested.is_set() and not os.path.exists("batch_creator.stop"):
                                     self.log(f"[Attempt {attempt}/{max_retries}] Registration incomplete. Retrying {acc_id} in 15 seconds (attempt {attempt + 1}/{max_retries})...")
-                                    time.sleep(15)
+                                    for _ in range(15):
+                                        if self.stop_requested.is_set() or os.path.exists("batch_creator.stop"):
+                                            break
+                                        time.sleep(1)
                         except Exception as exc:
+                            if self.stop_requested.is_set() or os.path.exists("batch_creator.stop") or account_creator_email.is_browser_closed_error(exc):
+                                self.log(f"[Batch Runner] Registration for {acc_id} was cancelled or browser was closed by user.")
+                                break
                             self.log(f"[Attempt {attempt}/{max_retries}] ERROR creating {acc_id}: {exc}")
                             import traceback
                             self.log(traceback.format_exc())
-                            if attempt < max_retries and not self.stop_requested.is_set():
+                            if attempt < max_retries and not self.stop_requested.is_set() and not os.path.exists("batch_creator.stop"):
                                 self.log(f"Cooling down 15 seconds before retry attempt {attempt + 1}/{max_retries} for {acc_id}...")
-                                time.sleep(15)
+                                for _ in range(15):
+                                    if self.stop_requested.is_set() or os.path.exists("batch_creator.stop"):
+                                        break
+                                    time.sleep(1)
+
+                if self.stop_requested.is_set() or os.path.exists("batch_creator.stop"):
+                    self.log(f"[Batch Runner] Operation stopped by user. Cleaning up and exiting batch loop.")
+                    # Return reserved alias back to pending queue if using multi_master
+                    if multi_sched and chosen_master and target_alias:
+                        try:
+                            if target_alias not in multi_sched.masters.get(chosen_master, {}).get("pending_aliases", []):
+                                multi_sched.masters[chosen_master]["pending_aliases"].insert(0, target_alias)
+                                multi_sched.save_state()
+                                self.log(f"[Multi-Master Queue] Returned unprovisioned alias '{target_alias}' back to pending queue for '{chosen_master}'.")
+                        except Exception: pass
+                    with self.state_lock:
+                        self.state["is_running"] = False
+                        self.state["current_phase"] = "stopped"
+                        self.state["status_message"] = "Batch creation stopped by user."
+                        self.state["next_run_timestamp"] = None
+                        self._save_state()
+                    break
 
                 # Outcome handling
                 # Outcome handling
@@ -487,24 +706,63 @@ class BatchAccountRunner:
                 else:
                     self.log(f"FAILED: Account {acc_id} could not be completed after {max_retries} attempts.")
 
+                if multi_sched and chosen_master and target_alias:
+                    if created_profile:
+                        multi_sched.record_alias_outcome(target_alias, chosen_master, success=True)
+                    else:
+                        multi_sched.record_alias_outcome(target_alias, chosen_master, success=False, error_msg="Batch creation attempt failed")
+
                 self.active_session = None
 
                 # Cooldown interval before next account
                 if idx < total_count and not self.stop_requested.is_set():
-                    min_mins = max(5, base_interval - jitter)
-                    max_mins = base_interval + jitter
-                    chosen_mins = random.uniform(min_mins, max_mins)
-                    cooldown_sec = int(chosen_mins * 60)
-                    next_time = time.time() + cooldown_sec
+                    is_sequence_mode = browser_engine in ["multi_sequence", "full_sequence", "all_sequence", "tri_sequence", "tri_rotate"]
+                    if browser_engine in ["multi_sequence", "full_sequence", "all_sequence"]:
+                        cycle_size = 9
+                    elif browser_engine in ["tri_sequence", "tri_rotate"]:
+                        cycle_size = 3
+                    else:
+                        cycle_size = 1
+                    is_end_of_cycle = (idx % cycle_size == 0)
 
-                    next_dt_str = (datetime.now() + timedelta(seconds=cooldown_sec)).strftime("%H:%M:%S")
-                    status_desc = f"Account {idx} ({acc_id}) registered successfully" if created_profile else f"Account {idx} ({acc_id}) failed"
-                    self.log(f"Resting for {int(chosen_mins)} minutes (~{chosen_mins:.1f}m) to maintain natural IP pacing.")
-                    self.log(f"Next account creation will trigger at {next_dt_str}.")
+                    if is_sequence_mode and not is_end_of_cycle:
+                        # Rapid sequential execution between browsers in the current wave
+                        cooldown_sec = 15
+                        chosen_mins = 0.25
+                        self.log(f"Brief sequential pause: 15 seconds before launching next browser in wave [{idx + 1}/{total_count}]...")
+                    elif base_interval <= 1:
+                        # Rapid sequential execution
+                        cooldown_sec = 15
+                        chosen_mins = 0.25
+                        self.log(f"Brief sequential pause: 15 seconds before launching next account [{idx + 1}/{total_count}]...")
+                    else:
+                        min_mins = max(1, base_interval - jitter)
+                        max_mins = base_interval + jitter
+                        chosen_mins = random.uniform(min_mins, max_mins)
+                        cooldown_sec = int(chosen_mins * 60)
+                        if is_sequence_mode:
+                            cycle_num = idx // cycle_size
+                            self.log(f"🏁 Completed Full Browser Wave #{cycle_num}! Resting for {int(chosen_mins)} minutes (~{chosen_mins:.1f}m) before triggering next browser wave...")
+                        else:
+                            self.log(f"Resting for {int(chosen_mins)} minutes (~{chosen_mins:.1f}m) to maintain natural IP pacing.")
+                    
+                    next_time = time.time() + cooldown_sec
+                    next_dt = datetime.fromtimestamp(next_time)
+                    next_dt_str = next_dt.strftime("%H:%M:%S")
+                    status_desc = f"Account {acc_id} created" if created_profile else f"Account {acc_id} failed"
+                    if is_sequence_mode and not is_end_of_cycle:
+                        self.log(f"Next browser in wave will trigger at {next_dt_str}.")
+                    else:
+                        self.log(f"Next account creation will trigger at {next_dt_str}.")
 
                     with self.state_lock:
                         self.state["current_phase"] = "cooldown"
-                        self.state["status_message"] = f"{status_desc}. Cooling down for {int(chosen_mins)}m before next creation (at {next_dt_str})."
+                        if is_sequence_mode and not is_end_of_cycle:
+                            self.state["status_message"] = f"{status_desc}. Switching to next browser in wave (at {next_dt_str})..."
+                        elif is_sequence_mode and is_end_of_cycle:
+                            self.state["status_message"] = f"Wave #{idx // cycle_size} complete! Resting {int(chosen_mins)}m before next browser wave (at {next_dt_str})."
+                        else:
+                            self.state["status_message"] = f"{status_desc}. Cooling down for {int(chosen_mins)}m before next creation (at {next_dt_str})."
                         self.state["next_run_timestamp"] = next_time
                         self.state["cooldown_seconds_total"] = cooldown_sec
                         self._save_state()
@@ -513,6 +771,10 @@ class BatchAccountRunner:
                     while elapsed < cooldown_sec:
                         if self.stop_requested.is_set() or os.path.exists("batch_creator.stop"):
                             self.log("Cooldown interrupted by cancellation.")
+                            break
+                        if self.skip_cooldown_event.is_set():
+                            self.skip_cooldown_event.clear()
+                            self.log("Cooldown skipped by user. Triggering next account immediately...")
                             break
                         time.sleep(1)
                         elapsed += 1

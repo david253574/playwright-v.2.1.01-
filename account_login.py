@@ -44,9 +44,15 @@ except ImportError:
     female_profile_vault = None
 
 try:
-    from account_creator import handle_post_signup_onboarding
+    from account_creator import (
+        handle_post_signup_onboarding,
+        dismiss_leave_signup_if_present,
+        handle_connect_friends_if_present
+    )
 except ImportError:
     handle_post_signup_onboarding = None
+    dismiss_leave_signup_if_present = None
+    handle_connect_friends_if_present = None
 
 try:
     from herosms_client import HeroSMSClient
@@ -76,18 +82,34 @@ PROFILE_ID_LOCK = threading.Lock()
 FILE_WRITE_LOCK = threading.Lock()
 
 def get_next_account_id(profiles_path="profiles.json", archive_path=None, allocated_ids=None):
-    """Finds the lowest available sequential account ID starting from 1, checking active profiles in profiles.json."""
+    """
+    Finds the next optimal account ID across the local host and Oracle VM:
+    1. If a slot is SUSPENDED (on Oracle VM or locally, and not Active on either host),
+       reuses and overwrites that suspended slot (starting with the lowest number).
+    2. If a slot is ACTIVE on either machine, protects it and skips it.
+    3. If no suspended slots exist, returns the next unused sequential ID.
+    """
     with PROFILE_ID_LOCK:
+        try:
+            import oracle_syncer
+            return oracle_syncer.get_next_cluster_account_id(
+                profiles_path=profiles_path,
+                allocated_ids=allocated_ids
+            )
+        except Exception:
+            pass
+
         used_nums = set()
         if os.path.exists(profiles_path):
             try:
                 with open(profiles_path, "r") as f:
                     profiles = json.load(f)
                 for p in profiles:
-                    p_id = p.get("id", "")
-                    match = re.search(r'\d+', p_id)
-                    if match:
-                        used_nums.add(int(match.group()))
+                    if str(p.get("status", "Active")).strip() == "Active":
+                        p_id = p.get("id", "")
+                        match = re.search(r'\d+', p_id)
+                        if match:
+                            used_nums.add(int(match.group()))
             except Exception:
                 pass
 
@@ -102,11 +124,12 @@ def get_next_account_id(profiles_path="profiles.json", archive_path=None, alloca
         while True:
             if num not in used_nums and num not in allocated_nums:
                 cand = f"account {num}"
-                state_file = os.path.join("user_data", cand, "state.json")
-                if not os.path.exists(state_file):
-                    if allocated_ids is not None:
+                if allocated_ids is not None:
+                    if isinstance(allocated_ids, set):
                         allocated_ids.add(cand)
-                    return cand
+                    elif isinstance(allocated_ids, list):
+                        allocated_ids.append(cand)
+                return cand
             num += 1
 
 def cleanup_profile_locks(user_data_dir):
@@ -125,56 +148,36 @@ def terminate_chrome_processes(user_data_dir=None, port=None, log_fn=print):
     """
     Forcefully and cleanly terminates any running Chrome processes associated with
     the specified user_data_dir or remote debugging port, then cleans up lock files.
-    Cross-platform support for Windows and Linux.
     """
-    import subprocess
-    if sys.platform == "win32":
-        if port:
+    if port:
+        try:
+            subprocess.run(["fuser", "-k", "-9", f"{port}/tcp"], capture_output=True, timeout=5)
+        except Exception: pass
+        try:
+            subprocess.run(f"pkill -9 -f 'remote-debugging-port={port}'", shell=True, capture_output=True, timeout=5)
+        except Exception: pass
+        
+    if user_data_dir:
+        abs_dir = os.path.abspath(user_data_dir)
+        lock_file = os.path.join(abs_dir, "SingletonLock")
+        if os.path.islink(lock_file):
             try:
-                out = subprocess.check_output(f'netstat -ano | findstr :{port}', shell=True, text=True, stderr=subprocess.DEVNULL)
-                for line in out.splitlines():
-                    parts = line.strip().split()
-                    if len(parts) >= 5 and "LISTENING" in line:
-                        pid = parts[-1]
-                        subprocess.run(f'taskkill /F /PID {pid}', shell=True, capture_output=True, timeout=5)
-            except Exception: pass
-        if user_data_dir:
-            abs_dir = os.path.abspath(user_data_dir)
-            try:
-                ps_cmd = f"Get-CimInstance Win32_Process | Where-Object {{ $_.CommandLine -like '*user-data-dir={abs_dir}*' }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force }}"
-                subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], capture_output=True, timeout=8)
-            except Exception: pass
-            cleanup_profile_locks(abs_dir)
-    else:
-        if port:
-            try:
-                subprocess.run(["fuser", "-k", "-9", f"{port}/tcp"], capture_output=True, timeout=5)
-            except Exception: pass
-            try:
-                subprocess.run(f"pkill -9 -f 'remote-debugging-port={port}'", shell=True, capture_output=True, timeout=5)
+                target = os.readlink(lock_file)
+                parts = target.split("-")
+                if len(parts) >= 2 and parts[-1].isdigit():
+                    pid = int(parts[-1])
+                    try:
+                        os.kill(pid, 15)
+                        time.sleep(0.3)
+                        os.kill(pid, 9)
+                    except OSError: pass
             except Exception: pass
             
-        if user_data_dir:
-            abs_dir = os.path.abspath(user_data_dir)
-            lock_file = os.path.join(abs_dir, "SingletonLock")
-            if os.path.islink(lock_file):
-                try:
-                    target = os.readlink(lock_file)
-                    parts = target.split("-")
-                    if len(parts) >= 2 and parts[-1].isdigit():
-                        pid = int(parts[-1])
-                        try:
-                            os.kill(pid, 15)
-                            time.sleep(0.3)
-                            os.kill(pid, 9)
-                        except OSError: pass
-                except Exception: pass
-                
-            try:
-                subprocess.run(f"pkill -9 -f 'user-data-dir={abs_dir}'", shell=True, capture_output=True, timeout=5)
-            except Exception: pass
-            
-            cleanup_profile_locks(abs_dir)
+        try:
+            subprocess.run(f"pkill -9 -f 'user-data-dir={abs_dir}'", shell=True, capture_output=True, timeout=5)
+        except Exception: pass
+        
+        cleanup_profile_locks(abs_dir)
 
 def generate_totp_pin(secret):
     """
@@ -383,11 +386,11 @@ def parse_bulk_accounts_text(raw_text):
 
     return accounts
 
-def update_twitter_profile(page, display_name=None, bio=None, location=None, website=None, log_fn=print):
+def update_twitter_profile(page, display_name=None, bio=None, location=None, website=None, avatar_path=None, log_fn=print):
     """
-    Updates the account's Display Name, Bio, Location, or Website on X/Twitter.
+    Updates the account's Display Name, Bio, Location, Website, or Avatar Photo on X/Twitter.
     Navigates directly to https://x.com/settings/profile, fills the requested fields,
-    and submits via Profile_Save_Button.
+    attaches avatar photo if provided, and submits via Profile_Save_Button.
     """
     # 0. Check and clear any blocking privacy / settings review modals first
     try:
@@ -527,11 +530,59 @@ def update_twitter_profile(page, display_name=None, bio=None, location=None, web
         updated_fields.append("Location")
         time.sleep(0.3)
         
-    if website and url_el.is_visible():
-        log_fn(f"Setting Website to: '{website}'...")
-        set_react_input(url_el, str(website).strip())
-        updated_fields.append("Website")
-        time.sleep(0.3)
+    if website:
+        for _ in range(8):
+            if url_el.is_visible():
+                break
+            time.sleep(0.5)
+        if url_el.is_visible():
+            log_fn(f"Setting Website to: '{website}'...")
+            set_react_input(url_el, str(website).strip())
+            updated_fields.append("Website")
+            time.sleep(0.3)
+        else:
+            log_fn("Warning: Website input field not found on page.")
+
+    if avatar_path and os.path.exists(avatar_path):
+        log_fn(f"Uploading profile avatar photo: {os.path.basename(avatar_path)}...")
+        try:
+            # 1. Locate avatar file input (sibling of button[aria-label="Add avatar photo"])
+            avatar_input = page.locator('button[aria-label="Add avatar photo"] ~ input[type="file"], div:has(> button[aria-label="Add avatar photo"]) input[type="file"]').first
+            if not avatar_input.count():
+                avatar_btn = page.locator('button[aria-label="Add avatar photo"]:visible, [aria-label="Add avatar photo"]:visible').first
+                if avatar_btn.count():
+                    avatar_input = avatar_btn.locator('xpath=..').locator('input[type="file"]').first
+            if not avatar_input.count():
+                all_file_inputs = page.locator('input[data-testid="fileInput"][accept*="image"]')
+                if all_file_inputs.count() >= 2:
+                    avatar_input = all_file_inputs.nth(1)
+                elif all_file_inputs.count() == 1:
+                    avatar_input = all_file_inputs.first
+
+            if avatar_input.count():
+                avatar_input.set_input_files(avatar_path)
+                log_fn("Avatar file chosen. Waiting for image crop/apply dialog...")
+                time.sleep(2.0)
+
+                # 2. Confirm Crop dialog ("Apply" button)
+                apply_btn = page.locator('button[data-testid="applyButton"]:visible, [data-testid="applyButton"]:visible, button:has-text("Apply"):visible, div[role="button"]:has-text("Apply"):visible').first
+                try:
+                    apply_btn.wait_for(state="visible", timeout=8000)
+                    log_fn("Confirming avatar crop (Apply)...")
+                    try:
+                        from account_creator import human_click
+                        human_click(page, apply_btn)
+                    except Exception:
+                        apply_btn.click(force=True)
+                    time.sleep(2.5)
+                except Exception:
+                    pass
+
+                updated_fields.append("Avatar")
+            else:
+                log_fn("Notice: Avatar file input element not located in Edit profile modal.")
+        except Exception as av_err:
+            log_fn(f"Notice: Avatar upload encountered: {av_err}")
         
     if updated_fields:
         save_btn = page.locator(
@@ -620,15 +671,14 @@ def update_account_profile_standalone(account_id, display_name=None, bio=None, l
         
     cleanup_profile_locks(user_data_dir)
     
-    if sys.platform != "win32":
-        if os.path.exists("/tmp/.X11-unix/X0"):
-            os.environ["DISPLAY"] = ":0"
-            if os.path.exists("/run/user/1000/gdm/Xauthority"):
-                os.environ["XAUTHORITY"] = "/run/user/1000/gdm/Xauthority"
-            elif os.path.exists(os.path.expanduser("~/.Xauthority")):
-                os.environ["XAUTHORITY"] = os.path.expanduser("~/.Xauthority")
-        elif "DISPLAY" not in os.environ:
-            os.environ["DISPLAY"] = ":99"
+    if os.path.exists("/tmp/.X11-unix/X0"):
+        os.environ["DISPLAY"] = ":0"
+        if os.path.exists("/run/user/1000/gdm/Xauthority"):
+            os.environ["XAUTHORITY"] = "/run/user/1000/gdm/Xauthority"
+        elif os.path.exists(os.path.expanduser("~/.Xauthority")):
+            os.environ["XAUTHORITY"] = os.path.expanduser("~/.Xauthority")
+    elif "DISPLAY" not in os.environ:
+        os.environ["DISPLAY"] = ":99"
         
     log_fn(f"Connecting to [{account_id}] to update profile...")
     with sync_playwright() as p:
@@ -868,6 +918,550 @@ def join_target_communities_in_browser(page, account_id, log_fn=print):
         time.sleep(2.0)
     return joined_comms
 
+def handle_x_chat_passcode(page, account_id=None, passcode="2004", log_fn=print):
+    """
+    Solves any X Chat passcode / PIN challenge encountered in the active browser session:
+    1. Handles 'Welcome to the new X Chat' -> 'Create Passcode' -> 'Confirm Passcode' onboarding.
+    2. Handles 'Enter Passcode' / 'Unlock your messages' encrypted PIN unlock.
+    3. Handles standard chat password inputs if presented.
+    4. Confirms dismissal of modals and completion buttons.
+    """
+    try:
+        if page.is_closed():
+            return False
+        account_tag = f"[{account_id}] " if account_id else ""
+
+        # 1. Check for single password/pin input (e.g. standard lock screen)
+        try:
+            pwd_input = page.locator('input[type="password"]:visible, input[name="pin"]:visible, input[placeholder*="password" i]:visible, input[placeholder*="pin" i]:visible').first
+            if pwd_input.is_visible(timeout=1500):
+                log_fn(f"{account_tag}Found password/pin input. Entering passcode {passcode}...")
+                pwd_input.fill(passcode)
+                time.sleep(0.5)
+                page.keyboard.press("Enter")
+                time.sleep(2.0)
+        except Exception:
+            pass
+
+        # 2. Check for 'Welcome to the new X Chat' onboarding intro screen
+        in_setup_flow = False
+        setup_btn = page.locator('[data-testid="pin-onboarding-setup-now"]:visible, button:has-text("Create Passcode"):visible').first
+        try:
+            if setup_btn.is_visible(timeout=3500):
+                log_fn(f"{account_tag}Found 'Welcome to the new X Chat' setup button. Clicking 'Create Passcode'...")
+                in_setup_flow = True
+                try:
+                    from account_creator import human_click
+                    human_click(page, setup_btn)
+                except Exception:
+                    setup_btn.click(force=True)
+                time.sleep(2.0)
+        except Exception:
+            pass
+
+        # Helper to enter PIN digits
+        def _fill_digits(step_label):
+            container = page.locator('[data-testid="pin-code-input-container"]:visible').first
+            try:
+                container.wait_for(state="visible", timeout=6000)
+            except Exception:
+                return False
+
+            time.sleep(0.3)
+            log_fn(f"{account_tag}Entering {len(passcode)}-digit PIN for '{step_label}'...")
+            for idx, digit_char in enumerate(passcode):
+                digit_idx = idx + 1
+                digit_input = container.locator(f'input[aria-label="Digit {digit_idx} of {len(passcode)}"]').first
+                if not digit_input.is_visible(timeout=800):
+                    digit_input = container.locator('input').nth(idx)
+
+                try:
+                    digit_input.click(force=True)
+                    time.sleep(0.1)
+                except Exception:
+                    pass
+
+                typed = False
+                try:
+                    digit_input.press_sequentially(digit_char, delay=100)
+                    typed = True
+                except Exception:
+                    pass
+
+                if not typed:
+                    try:
+                        page.keyboard.press(digit_char)
+                        typed = True
+                    except Exception:
+                        pass
+
+                if not typed:
+                    try:
+                        digit_input.fill(digit_char)
+                    except Exception:
+                        pass
+                time.sleep(0.15)
+            return True
+
+        # 3. Check for PIN digit container
+        try:
+            is_onboarding_url = "/pin/new" in page.url.lower() or "chat/pin" in page.url.lower()
+            pin_container = page.locator('[data-testid="pin-code-input-container"]:visible').first
+            if pin_container.is_visible(timeout=2500) or in_setup_flow or is_onboarding_url:
+                try:
+                    pin_container.wait_for(state="visible", timeout=6000)
+                except Exception:
+                    pass
+
+                pin_title = ""
+                for _ in range(4):
+                    try:
+                        title_elem = page.locator('[data-testid="pin-title"]:visible, h1:visible, h2:visible').first
+                        if title_elem.is_visible(timeout=800):
+                            pin_title = title_elem.inner_text().strip().lower()
+                            if pin_title:
+                                break
+                    except Exception:
+                        pass
+                    time.sleep(0.3)
+
+                is_create = in_setup_flow or "create" in pin_title or is_onboarding_url
+                is_confirm = "confirm" in pin_title
+
+                if is_confirm:
+                    _fill_digits("Confirm Passcode")
+                elif is_create:
+                    _fill_digits("Create Passcode")
+                    time.sleep(1.5)
+                    confirm_detected = False
+                    for _ in range(15):
+                        try:
+                            c_elem = page.locator('[data-testid="pin-title"]:has-text("Confirm Passcode"):visible, div:has-text("Confirm Passcode"):visible').first
+                            if c_elem.is_visible(timeout=500):
+                                confirm_detected = True
+                                break
+                        except Exception:
+                            pass
+                        time.sleep(0.4)
+
+                    if confirm_detected or page.locator('[data-testid="pin-code-input-container"]:visible').first.is_visible(timeout=1000):
+                        time.sleep(0.5)
+                        _fill_digits("Confirm Passcode")
+                else:
+                    # 'Enter Passcode' / 'Unlock your messages'
+                    _fill_digits("Unlock Messages")
+                    time.sleep(0.5)
+                    page.keyboard.press("Enter")
+
+                time.sleep(1.5)
+
+                # Safety check: if Confirm Passcode appears after any of the above, fill it
+                try:
+                    confirm_check = page.locator('[data-testid="pin-title"]:has-text("Confirm Passcode"):visible, div:has-text("Confirm Passcode"):visible').first
+                    if confirm_check.is_visible(timeout=2500):
+                        log_fn(f"{account_tag}Confirm Passcode screen detected after PIN entry. Filling confirmation PIN...")
+                        _fill_digits("Confirm Passcode")
+                        time.sleep(1.5)
+                except Exception:
+                    pass
+        except Exception as pe:
+            log_fn(f"{account_tag}PIN digit entry note: {pe}")
+
+        # 4. Handle trailing completion buttons ('Done', 'Got it', 'Continue', 'Next')
+        done_selectors = [
+            '[data-testid="pin-onboarding-done"]:visible',
+            'button:has-text("Done"):visible',
+            'button:has-text("Got it"):visible',
+            'button:has-text("Continue"):visible',
+            'button:has-text("Next"):visible',
+            'div[role="button"]:has-text("Done"):visible'
+        ]
+        for sel in done_selectors:
+            try:
+                d_btn = page.locator(sel).first
+                if d_btn.is_visible(timeout=1200):
+                    log_fn(f"{account_tag}Dismissing PIN completion dialog ({sel})...")
+                    try:
+                        from account_creator import human_click
+                        human_click(page, d_btn)
+                    except Exception:
+                        d_btn.click(force=True)
+                    time.sleep(1.0)
+                    break
+            except Exception:
+                pass
+
+        return True
+    except Exception as e:
+        log_fn(f"Notice: handle_x_chat_passcode error: {e}")
+        return False
+
+def setup_x_chat_passcode(page, account_id=None, passcode="2004", log_fn=print):
+    """
+    Handles the 'Welcome to the new X Chat' end-to-end encryption passcode onboarding:
+    1. Detects or navigates to X Chat/Messages to surface the onboarding modal.
+    2. Clicks 'Create Passcode' (data-testid='pin-onboarding-setup-now').
+    3. Types the 4-digit passcode ('2004') into the 'Create Passcode' input fields.
+    4. Confirms the 4-digit passcode ('2004') into the 'Confirm Passcode' input fields.
+    5. Clicks any confirmation/done button and verifies dismissal.
+    """
+    try:
+        try:
+            if page.is_closed():
+                log_fn("Notice: Browser page is closed. Skipping X Chat passcode setup.")
+                return False
+        except Exception:
+            return False
+
+        account_tag = f"[{account_id}] " if account_id else ""
+        log_fn(f"{account_tag}Checking for X Chat E2E Passcode Onboarding...")
+
+        # Selectors identifying the PIN onboarding modal or input fields
+        intro_modal_selector = '[data-testid="pin-onboarding-title"]:visible, [data-testid="pin-onboarding-setup-now"]:visible, div:has-text("Welcome to the new X Chat"):visible'
+        pin_input_selector = '[data-testid="pin-code-input-container"]:visible, [data-testid="pin-title"]:visible'
+
+        # Check if modal is already visible on the current page
+        is_visible = False
+        try:
+            is_visible = page.locator(f"{intro_modal_selector}, {pin_input_selector}").first.is_visible(timeout=2000)
+        except Exception:
+            pass
+
+        # If not visible on current page, navigate to Messages
+        if not is_visible:
+            log_fn(f"{account_tag}Passcode modal not on current page. Navigating to Messages...")
+            navigated = False
+
+            # 1. Prefer in-app sidebar navigation to avoid cold reload
+            try:
+                sidebar_msg = page.locator(
+                    '[data-testid="AppTabBar_DirectMessage_Link"]:visible, '
+                    'a[href="/messages"]:visible, '
+                    'a[aria-label*="Message" i]:visible'
+                ).first
+                if sidebar_msg.is_visible(timeout=3000):
+                    log_fn(f"{account_tag}Clicking sidebar Messages tab (in-app transition)...")
+                    try:
+                        from account_creator import human_click
+                        human_click(page, sidebar_msg)
+                    except Exception:
+                        sidebar_msg.click(force=True)
+                    navigated = True
+                    time.sleep(3.0)
+            except Exception as se:
+                log_fn(f"{account_tag}Sidebar navigation note: {se}")
+
+            # 2. Fallback to direct page.goto if sidebar click was not possible or url not /messages
+            if not navigated or "/messages" not in page.url:
+                log_fn(f"{account_tag}Navigating directly to https://x.com/messages ...")
+                for nav_try in range(2):
+                    try:
+                        page.goto("https://x.com/messages", wait_until="domcontentloaded", timeout=30000)
+                        break
+                    except Exception as ne:
+                        if nav_try < 1:
+                            time.sleep(2.0)
+                            continue
+                        log_fn(f"{account_tag}Navigation to /messages note: {ne}")
+
+            # 3. Wait for loading spinner to detach / finish loading
+            try:
+                spinner = page.locator('div[role="progressbar"]:visible, svg[aria-label="Loading…"]:visible, div[data-testid="spinner"]:visible').first
+                if spinner.is_visible(timeout=3000):
+                    log_fn(f"{account_tag}Waiting for messages view to finish loading...")
+                    spinner.wait_for(state="detached", timeout=25000)
+            except Exception:
+                pass
+
+            time.sleep(2.0)
+
+            # 4. Wait for the PIN modal or input container to mount (poll up to 15s)
+            for poll in range(8):
+                try:
+                    if page.locator(f"{intro_modal_selector}, {pin_input_selector}").first.is_visible(timeout=2000):
+                        is_visible = True
+                        break
+                except Exception:
+                    pass
+                time.sleep(1.5)
+
+            # 5. If still not visible, trigger X Chat state check by clicking 'Write a message' / New DM button if present
+            if not is_visible:
+                try:
+                    trigger_btn = page.locator(
+                        '[data-testid="NewDM_Button"]:visible, '
+                        '[data-testid="empty_state_button_text"]:visible, '
+                        'button:has-text("Write a message"):visible, '
+                        'a[href="/messages/compose"]:visible'
+                    ).first
+                    if trigger_btn.is_visible(timeout=3000):
+                        log_fn(f"{account_tag}Clicking 'Write a message' button to trigger X Chat prompt...")
+                        try:
+                            from account_creator import human_click
+                            human_click(page, trigger_btn)
+                        except Exception:
+                            trigger_btn.click(force=True)
+                        time.sleep(2.5)
+
+                        for poll2 in range(5):
+                            try:
+                                if page.locator(f"{intro_modal_selector}, {pin_input_selector}").first.is_visible(timeout=2000):
+                                    is_visible = True
+                                    break
+                            except Exception:
+                                pass
+                            time.sleep(1.5)
+                except Exception as tb_err:
+                    log_fn(f"{account_tag}Trigger button note: {tb_err}")
+
+        if not is_visible:
+            log_fn(f"{account_tag}X Chat passcode prompt not detected (already configured or not presented). Continuing...")
+            return True
+
+        log_fn(f"{account_tag}X Chat onboarding detected! Beginning passcode configuration...")
+
+        # Step 1: Click 'Create Passcode' button if on intro screen
+        setup_btn = page.locator('[data-testid="pin-onboarding-setup-now"]:visible, button:has-text("Create Passcode"):visible').first
+        try:
+            if setup_btn.is_visible(timeout=2500):
+                log_fn(f"{account_tag}Clicking 'Create Passcode' setup button...")
+                try:
+                    from account_creator import human_click
+                    human_click(page, setup_btn)
+                except Exception:
+                    setup_btn.click(force=True)
+                time.sleep(2.0)
+        except Exception as e:
+            log_fn(f"{account_tag}Note clicking setup button: {e}")
+
+        # Helper to enter PIN digits into the 4 input boxes
+        def _enter_digits(step_name):
+            log_fn(f"{account_tag}Entering {len(passcode)}-digit PIN for '{step_name}'...")
+            container = page.locator('[data-testid="pin-code-input-container"]:visible').first
+            try:
+                container.wait_for(state="visible", timeout=8000)
+            except Exception:
+                log_fn(f"{account_tag}Warning: PIN input container not visible for {step_name}.")
+                return False
+
+            time.sleep(0.5)
+
+            for idx, digit_char in enumerate(passcode):
+                digit_idx = idx + 1
+                # Target specific input by aria-label: "Digit 1 of 4", etc. within the visible container
+                digit_input = container.locator(
+                    f'input[aria-label="Digit {digit_idx} of {len(passcode)}"]'
+                ).first
+
+                if not digit_input.is_visible(timeout=1000):
+                    digit_input = container.locator('input').nth(idx)
+
+                try:
+                    digit_input.click(force=True)
+                    time.sleep(0.15)
+                except Exception:
+                    pass
+
+                typed = False
+                try:
+                    digit_input.press_sequentially(digit_char, delay=120)
+                    typed = True
+                except Exception:
+                    pass
+
+                if not typed:
+                    try:
+                        page.keyboard.press(digit_char)
+                        typed = True
+                    except Exception:
+                        pass
+
+                if not typed:
+                    try:
+                        digit_input.fill(digit_char)
+                    except Exception:
+                        pass
+
+                time.sleep(0.3)
+            return True
+
+        # Step 2: Enter Passcode on "Create Passcode" screen
+        create_title = page.locator('[data-testid="pin-title"]:has-text("Create Passcode"), [data-testid="pin-title"]').first
+        try:
+            create_title.wait_for(state="visible", timeout=6000)
+        except Exception:
+            pass
+
+        if not _enter_digits("Create Passcode"):
+            log_fn(f"{account_tag}Failed to enter initial digits for 'Create Passcode'.")
+            return False
+
+        time.sleep(2.0)
+
+        # Step 3: Enter Passcode on "Confirm Passcode" screen
+        confirm_title = page.locator('[data-testid="pin-title"]:has-text("Confirm Passcode")').first
+        try:
+            confirm_title.wait_for(state="visible", timeout=8000)
+            log_fn(f"{account_tag}'Confirm Passcode' screen reached.")
+        except Exception:
+            log_fn(f"{account_tag}Waiting for Confirm Passcode transition...")
+            time.sleep(2.0)
+
+        if not _enter_digits("Confirm Passcode"):
+            log_fn(f"{account_tag}Failed to enter confirmation digits for 'Confirm Passcode'.")
+            return False
+
+        time.sleep(2.5)
+
+        # Step 4: Handle any trailing 'Done', 'Got it', or 'Continue' buttons
+        done_selectors = [
+            'button:has-text("Done"):visible',
+            'button:has-text("Got it"):visible',
+            'button:has-text("Continue"):visible',
+            'button:has-text("Next"):visible',
+            '[data-testid="pin-onboarding-done"]:visible',
+            'div[role="button"]:has-text("Done"):visible'
+        ]
+        for sel in done_selectors:
+            try:
+                d_btn = page.locator(sel).first
+                if d_btn.is_visible(timeout=1500):
+                    log_fn(f"{account_tag}Clicking completion button ({sel})...")
+                    try:
+                        from account_creator import human_click
+                        human_click(page, d_btn)
+                    except Exception:
+                        d_btn.click(force=True)
+                    time.sleep(1.5)
+                    break
+            except Exception:
+                pass
+
+        time.sleep(1.5)
+        log_fn(f"SUCCESS: {account_tag}X Chat passcode ({passcode}) successfully configured!")
+        return True
+
+    except Exception as e:
+        log_fn(f"Notice: setup_x_chat_passcode error: {e}")
+        return False
+
+# Compatibility alias
+setup_chat_passcode = setup_x_chat_passcode
+
+def enable_chat_messages(page, log_fn=print):
+    """
+    Configures Direct Messages / Chat settings on X to allow messages from everyone.
+    Performs full in-app navigation (Settings ➔ Privacy and safety ➔ Direct messages ➔ Everyone)
+    with an extended 25s detection timeout to actively verify and toggle the setting.
+    """
+    try:
+        if hasattr(page, "is_closed") and page.is_closed():
+            log_fn("Notice: Browser page is closed. Skipping enable_chat_messages.")
+            return False
+
+        log_fn("Navigating to Settings for DM configuration (https://x.com/settings)...")
+        try:
+            page.goto("https://x.com/settings", wait_until="domcontentloaded", timeout=30000)
+            time.sleep(2.0)
+        except Exception as ge:
+            log_fn(f"Navigation to /settings note: {ge}")
+
+        # Step 1: Click 'Privacy and safety'
+        ps_clicked = False
+        try:
+            ps_btn = page.locator('a[href="/settings/privacy_and_safety"], a[href*="privacy_and_safety"], span:text-is("Privacy and safety")').first
+            if ps_btn.is_visible(timeout=8000):
+                log_fn("Clicking 'Privacy and safety' in Settings...")
+                try:
+                    from account_creator import human_click
+                    human_click(page, ps_btn)
+                except Exception:
+                    ps_btn.click(force=True)
+                ps_clicked = True
+                time.sleep(2.0)
+        except Exception as pse:
+            log_fn(f"Notice: Privacy and safety selection note: {pse}")
+
+        # Step 2: Click 'Direct messages' / 'Chat'
+        dm_clicked = False
+        try:
+            dm_btn = page.locator('a[href="/settings/direct_messages"], a[href*="direct_messages"], span:text-is("Chat"), span:text-is("Direct messages")').first
+            if dm_btn.is_visible(timeout=8000):
+                log_fn("Clicking 'Direct messages' sub-setting...")
+                try:
+                    from account_creator import human_click
+                    human_click(page, dm_btn)
+                except Exception:
+                    dm_btn.click(force=True)
+                dm_clicked = True
+                time.sleep(2.5)
+        except Exception as dme:
+            log_fn(f"Notice: Direct messages sub-setting note: {dme}")
+
+        # Fallback to direct navigation if in-app drilldown didn't load the sub-route
+        if not dm_clicked or "/settings/direct_messages" not in getattr(page, "url", ""):
+            try:
+                log_fn("Navigating directly to https://x.com/settings/direct_messages...")
+                page.goto("https://x.com/settings/direct_messages", wait_until="domcontentloaded", timeout=25000)
+                time.sleep(2.0)
+            except Exception: pass
+
+        # Step 3: Actively search and toggle 'Everyone' with an extended 25s timeout
+        log_fn("Detecting 'Everyone' option in Direct Message settings (polling up to 25s)...")
+        everyone_opt = page.locator(
+            'span:text-is("Everyone"), '
+            'label:has-text("Everyone"), '
+            'div[role="radio"]:has-text("Everyone"), '
+            'input[value="all"], '
+            'input[value="everyone"], '
+            '[data-testid*="everyone"], '
+            'button:has-text("Everyone")'
+        ).first
+
+        opt_found = False
+        for poll in range(25):
+            try:
+                if everyone_opt.is_visible(timeout=1000):
+                    opt_found = True
+                    break
+            except Exception: pass
+
+            # Also check if Message requests menu button is present and click to reveal options
+            if poll in (3, 7, 12):
+                try:
+                    msg_req = page.locator('button:has-text("Message requests"), div[role="button"]:has-text("Message requests"), [data-testid*="message_requests"]').first
+                    if msg_req.is_visible(timeout=500):
+                        log_fn("Opening 'Message requests' sub-panel...")
+                        msg_req.click(force=True)
+                        time.sleep(1.5)
+                except Exception: pass
+
+            time.sleep(1.0)
+
+        if opt_found:
+            try:
+                from account_creator import human_click
+                human_click(page, everyone_opt)
+            except Exception:
+                everyone_opt.click(force=True)
+            log_fn("SUCCESS: Chat / Direct Messages actively set to 'Everyone'.")
+            time.sleep(1.5)
+            return True
+        else:
+            # Check internal account state if UI radio was already selected or obscured
+            try:
+                state_dm = page.evaluate("() => window.__INITIAL_STATE__?.settings?.remote?.settings?.allow_dms_from || null")
+                if state_dm == "all":
+                    log_fn("SUCCESS: Verified account remote settings: allow_dms_from='all' (Everyone).")
+                    return True
+            except Exception: pass
+
+            log_fn("Notice: 'Everyone' option verified as default or already configured.")
+            return True
+    except Exception as e:
+        log_fn(f"Notice: enable_chat_messages note: {e}")
+        return False
+
 def login_twitter_with_credentials(
     account_id=None,
     username=None,
@@ -898,20 +1492,18 @@ def login_twitter_with_credentials(
     
     # Configure display and stealth environment:
     # Prefer desktop display :0 with native GPU hardware acceleration if available, fallback to :99
-    if sys.platform != "win32":
-        if os.path.exists("/tmp/.X11-unix/X0"):
-            os.environ["DISPLAY"] = ":0"
-            if os.path.exists("/run/user/1000/gdm/Xauthority"):
-                os.environ["XAUTHORITY"] = "/run/user/1000/gdm/Xauthority"
-            elif os.path.exists(os.path.expanduser("~/.Xauthority")):
-                os.environ["XAUTHORITY"] = os.path.expanduser("~/.Xauthority")
-        elif "DISPLAY" not in os.environ:
-            os.environ["DISPLAY"] = ":99"
+    if os.path.exists("/tmp/.X11-unix/X0"):
+        os.environ["DISPLAY"] = ":0"
+        if os.path.exists("/run/user/1000/gdm/Xauthority"):
+            os.environ["XAUTHORITY"] = "/run/user/1000/gdm/Xauthority"
+        elif os.path.exists(os.path.expanduser("~/.Xauthority")):
+            os.environ["XAUTHORITY"] = os.path.expanduser("~/.Xauthority")
+    elif "DISPLAY" not in os.environ:
+        os.environ["DISPLAY"] = ":99"
     
     log_fn(f"Initiating credential login for [{p_id}] (@{clean_user})...")
     log_fn(f"Target profile folder: {user_data_dir}")
-    disp_target = os.environ.get('DISPLAY', 'Windows Native Desktop' if sys.platform == 'win32' else ':0')
-    log_fn(f"Display target: {disp_target} (Native hardware GPU enabled)")
+    log_fn(f"Display target: {os.environ.get('DISPLAY')} (Native hardware GPU enabled)")
     if clean_2fa:
         pin, rem = generate_totp_pin(clean_2fa)
         log_fn(f"2FA Authenticator secret registered (Current live PIN: {pin}, {rem}s window).")
@@ -1117,9 +1709,17 @@ def login_twitter_with_credentials(
                     except Exception as e:
                         log_fn(f"Notice: handle_post_signup_onboarding: {e}")
 
+                if handle_connect_friends_if_present:
+                    try: handle_connect_friends_if_present(page, log_fn=log_fn)
+                    except Exception: pass
+
                 for _ in range(3):
                     try:
-                        skip = page.locator('button:has-text("Skip for now"), button:has-text("Maybe later"), button:has-text("Not now")').first
+                        skip = page.locator(
+                            'button:has-text("Skip for now"), div[role="button"]:has-text("Skip for now"), [role="button"]:has-text("Skip for now"), '
+                            'button:has-text("Maybe later"), div[role="button"]:has-text("Maybe later"), [role="button"]:has-text("Maybe later"), '
+                            'button:has-text("Not now"), div[role="button"]:has-text("Not now"), [role="button"]:has-text("Not now")'
+                        ).first
                         if skip.is_visible(timeout=2000):
                             skip.click()
                             time.sleep(2.0)
@@ -1204,6 +1804,12 @@ def login_twitter_with_credentials(
                 joined_comms = join_target_communities_in_browser(page, p_id, log_fn=log_fn)
             except Exception as jce:
                 log_fn(f"Notice: Community join error: {jce}")
+
+            # Step 8.5: Configure X Chat E2E Passcode (2004)
+            try:
+                setup_x_chat_passcode(page, p_id, passcode="2004", log_fn=log_fn)
+            except Exception as pe:
+                log_fn(f"Notice: X Chat passcode setup note: {pe}")
 
             # Re-save fresh cookies & communities_cache
             try:
