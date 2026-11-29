@@ -11,7 +11,42 @@ import os
 import random
 import string
 import shutil
-import fcntl
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
+
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None
+
+def _flock_ex(f):
+    if fcntl:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX)
+        except Exception:
+            pass
+    elif msvcrt:
+        try:
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
+        except Exception:
+            pass
+
+def _flock_un(f):
+    if fcntl:
+        try:
+            fcntl.flock(f, fcntl.LOCK_UN)
+        except Exception:
+            pass
+    elif msvcrt:
+        try:
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+        except Exception:
+            pass
+
 import re
 from datetime import datetime
 
@@ -29,7 +64,7 @@ def sync_accounts_to_queued_jobs(queue_file="scheduled_queue.json", profiles_fil
 
     try:
         with open(queue_file, "r+") as f:
-            fcntl.flock(f, fcntl.LOCK_EX)
+            _flock_ex(f)
             try:
                 content = f.read().strip()
                 if not content:
@@ -288,7 +323,7 @@ def sync_accounts_to_queued_jobs(queue_file="scheduled_queue.json", profiles_fil
 
                 return len(active_ids)
             finally:
-                fcntl.flock(f, fcntl.LOCK_UN)
+                _flock_un(f)
     except Exception as e:
         print(f"Error in sync_accounts_to_queued_jobs: {e}")
         return 0
@@ -310,7 +345,7 @@ def update_pending_jobs_with_latest_vault(queue_file="scheduled_queue.json", vau
             return 0
 
         with open(queue_file, "r+") as f:
-            fcntl.flock(f, fcntl.LOCK_EX)
+            _flock_ex(f)
             try:
                 content = f.read().strip()
                 if not content:
@@ -369,7 +404,7 @@ def update_pending_jobs_with_latest_vault(queue_file="scheduled_queue.json", vau
 
                 return modified_jobs_count
             finally:
-                fcntl.flock(f, fcntl.LOCK_UN)
+                _flock_un(f)
     except Exception as e:
         print(f"Error in update_pending_jobs_with_latest_vault: {e}")
         return 0
