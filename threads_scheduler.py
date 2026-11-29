@@ -560,9 +560,14 @@ async def _async_execute_thread_job(job: Dict[str, Any]) -> Tuple[bool, str]:
 
     media_file = job.get("media_file")
     media_files = []
-    if media_file and os.path.exists(media_file):
-        media_files.append(os.path.abspath(media_file))
-    elif not media_file:
+    if media_file:
+        if not os.path.exists(media_file):
+            candidate = os.path.join(PHOTO_VAULT_DIR, os.path.basename(media_file))
+            if os.path.exists(candidate):
+                media_file = candidate
+        if os.path.exists(media_file):
+            media_files.append(os.path.abspath(media_file))
+    if not media_files:
         random_p = get_random_photo()
         if random_p and os.path.exists(random_p):
             media_files.append(os.path.abspath(random_p))
@@ -607,17 +612,17 @@ def execute_thread_job_sync(job: Dict[str, Any]) -> Tuple[bool, str]:
     asyncio.set_event_loop(loop)
     try:
         success, msg = loop.run_until_complete(_async_execute_thread_job(job))
-        if success:
-            record_job_completion(job, success=True)
+        record_job_completion(job, success=success, error_msg=msg if not success else None)
         return success, msg
     except Exception as e:
         logger.error(f"Execution failed for job {job.get('id')}: {e}")
+        record_job_completion(job, success=False, error_msg=str(e))
         return False, str(e)
     finally:
         loop.close()
 
 
-def record_job_completion(job: Dict[str, Any], success: bool = True):
+def record_job_completion(job: Dict[str, Any], success: bool = True, error_msg: Optional[str] = None):
     """Marks job completed in history and removes from active queues."""
     history = []
     if os.path.exists(HISTORY_FILE):
@@ -630,6 +635,8 @@ def record_job_completion(job: Dict[str, Any], success: bool = True):
     completed_entry = dict(job)
     completed_entry["completed_at"] = datetime.now().isoformat()
     completed_entry["success"] = success
+    if error_msg:
+        completed_entry["error"] = error_msg
     history.append(completed_entry)
 
     try:
@@ -683,5 +690,6 @@ def check_and_execute_due_threads(log_func=None) -> int:
                     _log(f"   ⚠️ [Threads Scheduler] Job {job['id']} returned: {msg}")
             except Exception as e:
                 _log(f"   ❌ [Threads Scheduler] Job {job['id']} execution error: {e}")
+                delete_scheduled_job(job.get("id"))
 
     return executed_count

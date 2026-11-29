@@ -1,4 +1,5 @@
 @echo off
+cd /d "%~dp0"
 echo Starting background worker on Windows...
 if exist "venv\Scripts\python.exe" (
     start /b "" "venv\Scripts\python.exe" -u background_worker.py > worker.log 2>&1

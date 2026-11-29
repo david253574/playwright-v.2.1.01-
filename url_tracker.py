@@ -106,13 +106,6 @@ def append_url_to_text(text, default_url):
             clean_url = url.lower()
             if "x.com" in clean_url or "twitter.com" in clean_url:
                 return url
-            clean_domains = [
-                "dms.tg", "textmehere.chat", "msgme.click", "babe.bio",
-                "fanstack.link", "mommy.bio", "morespicy.link", "morespicy.site",
-                "shameless.bio", "spicyside.link", "tht.bio", "t.me"
-            ]
-            if any(cd in clean_url for cd in clean_domains):
-                return url
             tracked_url = url
             if not url.startswith('http'):
                 tracked_url = 'https://' + url

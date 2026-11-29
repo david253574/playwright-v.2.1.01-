@@ -66,62 +66,96 @@ try {
 } catch(e) {}
 """
 
-# Known search paths on Linux
-CANDIDATE_PATHS = {
-    "chrome": [
-        "/usr/bin/google-chrome",
-        "/usr/bin/google-chrome-stable",
-        "/usr/bin/chromium-browser",
-        "/usr/bin/chromium",
-        os.path.expanduser("~/.local/share/browsers/chrome/opt/google/chrome/google-chrome")
-    ],
-    "firefox": [
-        os.path.expanduser("~/.cache/ms-playwright/firefox-1555/firefox/firefox"),
-        os.path.expanduser("~/.cache/ms-playwright/firefox-1522/firefox/firefox"),
-        "/usr/bin/firefox",
-        "/usr/bin/firefox-esr"
-    ],
-    "opera": [
-        os.path.expanduser("~/.local/share/browsers/opera/usr/bin/opera"),
-        "/usr/bin/opera",
-        "/usr/bin/opera-stable",
-        "/usr/lib/x86_64-linux-gnu/opera/opera",
-        os.path.expanduser("~/.local/share/browsers/opera/usr/lib/x86_64-linux-gnu/opera-stable/opera")
-    ],
-    "opera_mini": [
-        os.path.expanduser("~/.local/share/browsers/opera/usr/bin/opera"),
-        "/usr/bin/opera",
-        "/usr/bin/opera-stable",
-        "/usr/lib/x86_64-linux-gnu/opera/opera",
-        os.path.expanduser("~/.local/share/browsers/opera/usr/lib/x86_64-linux-gnu/opera-stable/opera"),
-        "/usr/bin/google-chrome",
-        "/usr/bin/chromium"
-    ],
-    "msedge": [
-        "/usr/bin/microsoft-edge-stable",
-        "/usr/bin/microsoft-edge",
-        "/opt/microsoft/msedge/msedge",
-        os.path.expanduser("~/.local/share/browsers/edge/opt/microsoft/msedge/msedge")
-    ],
-    "brave": [
-        "/usr/bin/brave-browser",
-        "/usr/bin/brave-browser-stable",
-        "/opt/brave.com/brave/brave-browser",
-        os.path.expanduser("~/.local/share/browsers/brave/opt/brave.com/brave/brave-browser")
-    ],
-    "camoufox": [
-        os.path.expanduser("~/.cache/camoufox/browsers/official/158.0.1-beta.41-3f2eb1d0/camoufox-bin"),
-        os.path.expanduser("~/.cache/camoufox/browsers/official/158.0.1-beta.41-3f2eb1d0/camoufox")
-    ],
-    "webkit": [
-        os.path.expanduser("~/.cache/ms-playwright/webkit-2287/pw_run.sh"),
-        os.path.expanduser("~/.cache/ms-playwright/webkit-2370/pw_run.sh")
-    ]
-}
+# Known search paths
+if os.name == "nt":
+    CANDIDATE_PATHS = {
+        "chrome": [
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe")
+        ],
+        "msedge": [
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+            os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\Edge\Application\msedge.exe")
+        ],
+        "brave": [
+            r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
+            os.path.expandvars(r"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\Application\brave.exe")
+        ],
+        "firefox": [
+            r"C:\Program Files\Mozilla Firefox\firefox.exe",
+            r"C:\Program Files (x86)\Mozilla Firefox\firefox.exe"
+        ],
+        "opera": [
+            os.path.expandvars(r"%LOCALAPPDATA%\Programs\Opera\launcher.exe"),
+            r"C:\Program Files\Opera\launcher.exe"
+        ],
+        "opera_mini": [
+            os.path.expandvars(r"%LOCALAPPDATA%\Programs\Opera\launcher.exe"),
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe"
+        ],
+        "camoufox": [],
+        "webkit": []
+    }
+else:
+    CANDIDATE_PATHS = {
+        "chrome": [
+            "/usr/bin/google-chrome",
+            "/usr/bin/google-chrome-stable",
+            "/usr/bin/chromium-browser",
+            "/usr/bin/chromium",
+            os.path.expanduser("~/.local/share/browsers/chrome/opt/google/chrome/google-chrome")
+        ],
+        "firefox": [
+            os.path.expanduser("~/.cache/ms-playwright/firefox-1555/firefox/firefox"),
+            os.path.expanduser("~/.cache/ms-playwright/firefox-1522/firefox/firefox"),
+            "/usr/bin/firefox",
+            "/usr/bin/firefox-esr"
+        ],
+        "opera": [
+            os.path.expanduser("~/.local/share/browsers/opera/usr/bin/opera"),
+            "/usr/bin/opera",
+            "/usr/bin/opera-stable",
+            "/usr/lib/x86_64-linux-gnu/opera/opera",
+            os.path.expanduser("~/.local/share/browsers/opera/usr/lib/x86_64-linux-gnu/opera-stable/opera")
+        ],
+        "opera_mini": [
+            os.path.expanduser("~/.local/share/browsers/opera/usr/bin/opera"),
+            "/usr/bin/opera",
+            "/usr/bin/opera-stable",
+            "/usr/lib/x86_64-linux-gnu/opera/opera",
+            os.path.expanduser("~/.local/share/browsers/opera/usr/lib/x86_64-linux-gnu/opera-stable/opera"),
+            "/usr/bin/google-chrome",
+            "/usr/bin/chromium"
+        ],
+        "msedge": [
+            "/usr/bin/microsoft-edge-stable",
+            "/usr/bin/microsoft-edge",
+            "/opt/microsoft/msedge/msedge",
+            os.path.expanduser("~/.local/share/browsers/edge/opt/microsoft/msedge/msedge")
+        ],
+        "brave": [
+            "/usr/bin/brave-browser",
+            "/usr/bin/brave-browser-stable",
+            "/opt/brave.com/brave/brave-browser",
+            os.path.expanduser("~/.local/share/browsers/brave/opt/brave.com/brave/brave-browser")
+        ],
+        "camoufox": [
+            os.path.expanduser("~/.cache/camoufox/browsers/official/158.0.1-beta.41-3f2eb1d0/camoufox-bin"),
+            os.path.expanduser("~/.cache/camoufox/browsers/official/158.0.1-beta.41-3f2eb1d0/camoufox")
+        ],
+        "webkit": [
+            os.path.expanduser("~/.cache/ms-playwright/webkit-2287/pw_run.sh"),
+            os.path.expanduser("~/.cache/ms-playwright/webkit-2370/pw_run.sh")
+        ]
+    }
 
 def get_display_env() -> Dict[str, str]:
     """Returns an environment dictionary configured for physical display :0 with full X11 auth."""
     env = dict(os.environ)
+    if os.name == "nt":
+        return env
     if os.path.exists("/tmp/.X11-unix/X0"):
         env["DISPLAY"] = ":0"
         if os.path.exists("/run/user/1000/gdm/Xauthority"):
@@ -139,6 +173,8 @@ def get_display_env() -> Dict[str, str]:
 
 def setup_display_env():
     """Configures hardware display :0 with user Xauthority on the current process."""
+    if os.name == "nt":
+        return
     target_env = get_display_env()
     for k, v in target_env.items():
         if k in ["DISPLAY", "XAUTHORITY"]:
@@ -146,6 +182,8 @@ def setup_display_env():
 
 def raise_browser_window(engine: str):
     """Brings the newly launched browser window to the foreground on Display :0."""
+    if os.name == "nt":
+        return
     try:
         keywords = {
             "camoufox": ["Camoufox", "Firefox", "Nightly"],
@@ -196,14 +234,26 @@ def find_browser_binary(engine: str) -> Optional[str]:
         try:
             import camoufox.pkgman as pm
             p = pm.launch_path()
-            if p and os.path.exists(p) and os.access(p, os.X_OK):
+            if p and os.path.exists(p) and (os.name == "nt" or os.access(p, os.X_OK)):
                 return str(p)
         except Exception:
             pass
     paths = CANDIDATE_PATHS.get(engine, [])
     for p in paths:
-        if os.path.exists(p) and os.access(p, os.X_OK):
+        if os.path.exists(p) and (os.name == "nt" or os.access(p, os.X_OK)):
             return p
+    if os.name == "nt":
+        names = {
+            "chrome": ["chrome.exe", "chrome"],
+            "msedge": ["msedge.exe", "msedge"],
+            "brave": ["brave.exe", "brave"],
+            "firefox": ["firefox.exe", "firefox"],
+            "opera": ["opera.exe", "launcher.exe"],
+        }.get(engine, [])
+        for name in names:
+            w = shutil.which(name)
+            if w:
+                return w
     return None
 
 def get_available_engines() -> List[str]:
@@ -570,7 +620,22 @@ def launch_browser_context(
             if proxy:
                 kwargs["proxy"] = proxy
 
-            context = pw_driver.chromium.launch_persistent_context(**kwargs)
+            try:
+                context = pw_driver.chromium.launch_persistent_context(**kwargs)
+            except Exception as e_launch:
+                if os.name == "nt" and kwargs.get("channel") == "chrome":
+                    try:
+                        kwargs["channel"] = "msedge"
+                        context = pw_driver.chromium.launch_persistent_context(**kwargs)
+                    except Exception:
+                        kwargs.pop("channel", None)
+                        context = pw_driver.chromium.launch_persistent_context(**kwargs)
+                elif os.name == "nt" and kwargs.get("executable_path") and not os.path.exists(str(kwargs.get("executable_path"))):
+                    kwargs.pop("executable_path", None)
+                    kwargs["channel"] = "chrome"
+                    context = pw_driver.chromium.launch_persistent_context(**kwargs)
+                else:
+                    raise e_launch
 
             # Bring browser window to the foreground on display :0
             raise_browser_window(resolved_eng)

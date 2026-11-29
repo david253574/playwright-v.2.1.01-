@@ -35,6 +35,8 @@ try {
 """
 
 def get_browser_channel():
+    if os.name == "nt":
+        return "chrome"
     if os.path.exists("/usr/bin/google-chrome") or os.path.exists("/opt/google/chrome/chrome"):
         return "chrome"
     return None

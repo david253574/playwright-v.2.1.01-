@@ -35,7 +35,6 @@ DEFAULT_LINKS = [
     "https://fanstack.link/amyphotosbb",
     "https://babe.bio/amyphotosbb",
     "https://msgme.click/amyphotosbb",
-    "https://textmehere.chat/amyphotosbb",
     "https://dms.tg/amyphotosbb",
 ]
 

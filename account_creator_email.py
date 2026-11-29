@@ -63,6 +63,27 @@ def is_cdp_ready(port=9222):
         return False
 
 def find_chrome_executable():
+    import shutil
+    if os.name == "nt":
+        candidates = [
+            os.path.expandvars(r"%ProgramFiles%\Google\Chrome\Application\chrome.exe"),
+            os.path.expandvars(r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe"),
+            os.path.expandvars(r"%LocalAppData%\Google\Chrome\Application\chrome.exe"),
+            os.path.expandvars(r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"),
+            os.path.expandvars(r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"),
+            os.path.expandvars(r"%LocalAppData%\Microsoft\Edge\Application\msedge.exe"),
+            os.path.expandvars(r"%ProgramFiles%\BraveSoftware\Brave-Browser\Application\brave.exe"),
+            os.path.expandvars(r"%LocalAppData%\BraveSoftware\Brave-Browser\Application\brave.exe"),
+        ]
+        for c in candidates:
+            if os.path.exists(c):
+                return c
+        for cmd in ["chrome", "chrome.exe", "msedge", "msedge.exe"]:
+            w = shutil.which(cmd)
+            if w:
+                return w
+        return "chrome"
+
     candidates = [
         "/opt/google/chrome/chrome",
         "/usr/bin/google-chrome",
@@ -84,14 +105,15 @@ def ensure_cdp_chrome_running(port=9222, user_data_dir=None, incognito=False, lo
     cleanup_profile_locks(user_data_dir)
         
     env = dict(os.environ)
-    if os.path.exists('/tmp/.X11-unix/X0'):
-        env['DISPLAY'] = ':0'
-        if os.path.exists('/run/user/1000/gdm/Xauthority'):
-            env['XAUTHORITY'] = '/run/user/1000/gdm/Xauthority'
-        elif os.path.exists(os.path.expanduser('~/.Xauthority')):
-            env['XAUTHORITY'] = os.path.expanduser('~/.Xauthority')
-    elif 'DISPLAY' not in env:
-        env['DISPLAY'] = ':99'
+    if os.name != "nt":
+        if os.path.exists('/tmp/.X11-unix/X0'):
+            env['DISPLAY'] = ':0'
+            if os.path.exists('/run/user/1000/gdm/Xauthority'):
+                env['XAUTHORITY'] = '/run/user/1000/gdm/Xauthority'
+            elif os.path.exists(os.path.expanduser('~/.Xauthority')):
+                env['XAUTHORITY'] = os.path.expanduser('~/.Xauthority')
+        elif 'DISPLAY' not in env:
+            env['DISPLAY'] = ':99'
         
     mode_str = "INCOGNITO MODE" if incognito else "NORMAL MODE"
     log_fn(f"Spawning native Google Chrome on port {port} in [{mode_str}] (profile: {user_data_dir}, display {env.get('DISPLAY')})...")

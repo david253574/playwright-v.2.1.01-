@@ -200,21 +200,19 @@ def get_unique_community_draft(p_id, comm_index, initial_draft, job=None, used_d
                 candidate_pool.extend([x.get("message", "") if isinstance(x, dict) else str(x) for x in td if x])
         except Exception:
             pass
-    elif ("promo" in job_type or "promo" in job_id):
-        target_vault = "multilink_vault_drafts.json" if (job.get("clean_links") or job.get("multi_links")) and os.path.exists("multilink_vault_drafts.json") else "promo_vault_drafts.json"
-        if os.path.exists(target_vault):
-            try:
-                with open(target_vault, "r", encoding="utf-8") as pf:
-                    pd = json.load(pf)
-                    for x in pd:
-                        msg = x.get("message", "") if isinstance(x, dict) else str(x)
-                        if msg:
-                            # Re-format with profile's specific link if present
-                            if link_in_initial:
-                                msg = format_promo_message(msg, link_in_initial, clean=is_clean)
-                            candidate_pool.append(msg)
-            except Exception:
-                pass
+    elif ("promo" in job_type or "promo" in job_id) and os.path.exists("promo_vault_drafts.json"):
+        try:
+            with open("promo_vault_drafts.json", "r") as pf:
+                pd = json.load(pf)
+                for x in pd:
+                    msg = x.get("message", "") if isinstance(x, dict) else str(x)
+                    if msg:
+                        # Re-format with profile's specific link if present
+                        if link_in_initial:
+                            msg = format_promo_message(msg, link_in_initial, clean=is_clean)
+                        candidate_pool.append(msg)
+        except Exception:
+            pass
     elif os.path.exists("saved_drafts.json"):
         try:
             with open("saved_drafts.json", "r") as sf:

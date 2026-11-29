@@ -12,9 +12,9 @@ if not OLLAMA_BASE_URL.startswith("http"):
     OLLAMA_BASE_URL = f"http://{OLLAMA_BASE_URL}"
 
 DEFAULT_PROMO_LINKS = [
-    "https://telegram.me/amyjoyride",
-    "https://t.me/amyjoyride",
-    "t.me/amyjoyride"
+    "t.me/amypuppies",
+    "https://t.me/amypuppies",
+    "https://telegram.me/amypuppies"
 ]
 
 DEFAULT_SYSTEM_PROMPT = """You are Judy (@judyyhrk), a confident, seductive, and playful female creator chatting in Twitter/X DMs.

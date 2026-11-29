@@ -87,7 +87,8 @@ def setup_persistent_session(user_data_path, target_login_url="https://x.com"):
         try:
             import os
             browser_env = os.environ.copy()
-            browser_env["DISPLAY"] = ":0"  # Force Chrome to the real, visible physical monitor
+            if os.name != "nt":
+                browser_env["DISPLAY"] = ":0"  # Force Chrome to the real, visible physical monitor
             
             context = p.chromium.launch_persistent_context(
                 user_data_dir=user_data_path,

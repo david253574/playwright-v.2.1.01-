@@ -2,14 +2,15 @@ import os
 import time
 import subprocess
 
-# Ensure virtual display :99 is active and route all browser rendering to it
-try:
-    res = subprocess.run(["pgrep", "-f", "Xvfb :99"], capture_output=True, text=True)
-    if not res.stdout.strip():
-        subprocess.Popen(["Xvfb", ":99", "-screen", "0", "1920x1080x24", "-ac", "+extension", "GLX", "+render", "-noreset"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        time.sleep(1)
-except Exception: pass
-os.environ["DISPLAY"] = ":99"
+# Ensure virtual display :99 is active and route all browser rendering to it (Linux only)
+if os.name != "nt":
+    try:
+        res = subprocess.run(["pgrep", "-f", "Xvfb :99"], capture_output=True, text=True)
+        if not res.stdout.strip():
+            subprocess.Popen(["Xvfb", ":99", "-screen", "0", "1920x1080x24", "-ac", "+extension", "GLX", "+render", "-noreset"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            time.sleep(1)
+    except Exception: pass
+    os.environ["DISPLAY"] = ":99"
 
 import re
 import url_tracker
@@ -217,19 +218,42 @@ def process_profile(profile, user_tweet_text, uploaded_media_path=None, selected
             return False
             
         try:
-            context = p.chromium.launch_persistent_context(
-                user_data_dir=user_data_dir,
-                executable_path="/usr/bin/google-chrome-stable",
-                headless=False,
-                args=[
+            launch_kw = {
+                "user_data_dir": user_data_dir,
+                "headless": False,
+                "args": [
                     "--disable-blink-features=AutomationControlled", "--enable-unsafe-webgpu", "--ignore-gpu-blocklist", "--enable-features=Vulkan", "--use-angle=swiftshader", "--use-vulkan=swiftshader", "--use-gl=swiftshader",
                     "--disable-infobars",
                     "--disable-features=Translate",
                     "--disable-sync"
                 ],
-                viewport={"width": random.choice([1366, 1440, 1920, 1536]), "height": random.choice([768, 900, 1080, 864])},
-                ignore_default_args=["--enable-automation"], permissions=["camera", "microphone"], user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-            )
+                "viewport": {"width": random.choice([1366, 1440, 1920, 1536]), "height": random.choice([768, 900, 1080, 864])},
+                "ignore_default_args": ["--enable-automation"],
+                "permissions": ["camera", "microphone"],
+                "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+            }
+            if os.name == "nt":
+                launch_kw["channel"] = "chrome"
+            else:
+                if os.path.exists("/usr/bin/google-chrome-stable"):
+                    launch_kw["executable_path"] = "/usr/bin/google-chrome-stable"
+                elif os.path.exists("/usr/bin/google-chrome"):
+                    launch_kw["executable_path"] = "/usr/bin/google-chrome"
+                else:
+                    launch_kw["channel"] = "chrome"
+
+            try:
+                context = p.chromium.launch_persistent_context(**launch_kw)
+            except Exception as e_launch:
+                if os.name == "nt" and launch_kw.get("channel") == "chrome":
+                    try:
+                        launch_kw["channel"] = "msedge"
+                        context = p.chromium.launch_persistent_context(**launch_kw)
+                    except Exception:
+                        launch_kw.pop("channel", None)
+                        context = p.chromium.launch_persistent_context(**launch_kw)
+                else:
+                    raise e_launch
             context.add_init_script("Object.defineProperty(navigator, 'webdriver', { get: () => undefined }); Object.defineProperty(navigator, 'gpu', { get: () => undefined }); Object.defineProperty(navigator, 'platform', { get: () => 'Win32' }); Object.defineProperty(navigator, 'deviceMemory', { get: () => 8 }); Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 8 });")
             try:
                 import json, os
@@ -1229,19 +1253,42 @@ def engage_with_lead_post(profile, lead_url, action_type="repost_like", reply_te
             
         context = None
         try:
-            context = p.chromium.launch_persistent_context(
-                user_data_dir=user_data_dir,
-                executable_path="/usr/bin/google-chrome-stable",
-                headless=False,
-                args=[
+            launch_kw = {
+                "user_data_dir": user_data_dir,
+                "headless": False,
+                "args": [
                     "--disable-blink-features=AutomationControlled", "--enable-unsafe-webgpu", "--ignore-gpu-blocklist", "--enable-features=Vulkan", "--use-angle=swiftshader", "--use-vulkan=swiftshader", "--use-gl=swiftshader",
                     "--disable-infobars",
                     "--disable-features=Translate",
                     "--disable-sync"
                 ],
-                viewport={"width": random.choice([1366, 1440, 1920, 1536]), "height": random.choice([768, 900, 1080, 864])},
-                ignore_default_args=["--enable-automation"], permissions=["camera", "microphone"], user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-            )
+                "viewport": {"width": random.choice([1366, 1440, 1920, 1536]), "height": random.choice([768, 900, 1080, 864])},
+                "ignore_default_args": ["--enable-automation"],
+                "permissions": ["camera", "microphone"],
+                "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+            }
+            if os.name == "nt":
+                launch_kw["channel"] = "chrome"
+            else:
+                if os.path.exists("/usr/bin/google-chrome-stable"):
+                    launch_kw["executable_path"] = "/usr/bin/google-chrome-stable"
+                elif os.path.exists("/usr/bin/google-chrome"):
+                    launch_kw["executable_path"] = "/usr/bin/google-chrome"
+                else:
+                    launch_kw["channel"] = "chrome"
+
+            try:
+                context = p.chromium.launch_persistent_context(**launch_kw)
+            except Exception as e_launch:
+                if os.name == "nt" and launch_kw.get("channel") == "chrome":
+                    try:
+                        launch_kw["channel"] = "msedge"
+                        context = p.chromium.launch_persistent_context(**launch_kw)
+                    except Exception:
+                        launch_kw.pop("channel", None)
+                        context = p.chromium.launch_persistent_context(**launch_kw)
+                else:
+                    raise e_launch
             context.add_init_script("Object.defineProperty(navigator, 'webdriver', { get: () => undefined }); Object.defineProperty(navigator, 'gpu', { get: () => undefined }); Object.defineProperty(navigator, 'platform', { get: () => 'Win32' }); Object.defineProperty(navigator, 'deviceMemory', { get: () => 8 }); Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 8 });")
             try:
                 import json, os

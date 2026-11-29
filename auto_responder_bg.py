@@ -36,9 +36,9 @@ except ImportError:
     handle_x_chat_passcode = None
 
 DEFAULT_PROMO_LINKS = [
-    "https://telegram.me/amyjoyride",
-    "https://t.me/amyjoyride",
-    "t.me/amyjoyride"
+    "t.me/amypuppies",
+    "https://t.me/amypuppies",
+    "https://telegram.me/amypuppies"
 ]
 
 def log(msg):
@@ -191,10 +191,14 @@ def process_auto_responder_bg(
                 "permissions": ["camera", "microphone"],
                 "viewport": {"width": 1366, "height": 768}
             }
-            if os.path.exists("/usr/bin/google-chrome-stable"):
+            if os.name == "nt":
+                launch_kwargs["channel"] = "chrome"
+            elif os.path.exists("/usr/bin/google-chrome-stable"):
                 launch_kwargs["executable_path"] = "/usr/bin/google-chrome-stable"
             elif os.path.exists("/usr/bin/google-chrome"):
                 launch_kwargs["executable_path"] = "/usr/bin/google-chrome"
+            else:
+                launch_kwargs["channel"] = "chrome"
                 
             try:
                 proxy_kw = get_safe_proxy_kwargs()
@@ -205,7 +209,18 @@ def process_auto_responder_bg(
                 log(f"[{profile['id']}] Proxy check failed: {pe}")
                 return
                 
-            context = p.chromium.launch_persistent_context(**launch_kwargs)
+            try:
+                context = p.chromium.launch_persistent_context(**launch_kwargs)
+            except Exception as e_launch:
+                if os.name == "nt" and launch_kwargs.get("channel") == "chrome":
+                    try:
+                        launch_kwargs["channel"] = "msedge"
+                        context = p.chromium.launch_persistent_context(**launch_kwargs)
+                    except Exception:
+                        launch_kwargs.pop("channel", None)
+                        context = p.chromium.launch_persistent_context(**launch_kwargs)
+                else:
+                    raise e_launch
             apply_stealth_to_context(context)
             page = context.new_page()
             try:
