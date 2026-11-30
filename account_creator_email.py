@@ -357,6 +357,10 @@ class EmailRegistrationSession:
             self.base_email = base_email.strip()
             self.alias_email = self.base_email
             self.strategy = "direct"
+        elif self.strategy in ("discord", "unify", "unify_x"):
+            self.base_email = "pending_discord_acquisition@outlook.com"
+            self.alias_email = "pending_discord_acquisition@outlook.com"
+            self.strategy = "discord"
         else:
             self.base_email = base_email.strip()
             self.alias_email = kwargs.get("alias_email") or kwargs.get("custom_alias") or email_alias_manager.get_or_create_alias_for_account(
@@ -686,6 +690,9 @@ class EmailRegistrationSession:
         if self.strategy == "direct":
             self.log(f"Starting Direct Email Registration for [{self.account_id}] ({mode_label} Browser)...")
             self.log(f"Target Email: {self.alias_email}")
+        elif self.strategy in ("discord", "unify", "unify_x"):
+            self.log(f"Starting Discord Unify-X Registration for [{self.account_id}] ({mode_label} Browser)...")
+            self.log("Mailbox will be dynamically requested from Discord Unify-X bot.")
         else:
             self.log(f"Starting Email Alias Registration for [{self.account_id}] ({mode_label} Browser)...")
             self.log(f"Target Alias: {self.alias_email} (Base: {self.base_email})")
@@ -727,6 +734,9 @@ class EmailRegistrationSession:
         with pw_factory() as p:
             x_context = None
             hero_context = None
+            discord_client = None
+            d_ctx = None
+            d_page = None
             try:
                 # 1. Setup Display & Hardware GPU Xauthority (identical to Multi-Account Batch setup)
                 browser_manager.setup_display_env()
@@ -801,6 +811,22 @@ class EmailRegistrationSession:
                     self.context = x_context
                     x_page = x_context.pages[0] if x_context.pages else x_context.new_page()
                     self.page = x_page
+
+                # 1b. Launch Discord session to acquire fresh Outlook mailbox from Unify - X channel
+                if self.strategy in ("discord", "unify", "unify_x"):
+                    self.log("[Discord Unify-X] Connecting to Discord session to obtain fresh Outlook mailbox...")
+                    from discord_mailbox_client import DiscordMailboxClient
+                    discord_client = DiscordMailboxClient()
+                    d_ctx, d_page = discord_client.launch_session(p, headless=False, log_fn=self.log)
+                    if not discord_client.ensure_logged_in(d_page, timeout_sec=120, log_fn=self.log):
+                        raise RuntimeError("Discord session not logged in. Please authenticate in the opened Discord window.")
+                    outlook_mail = discord_client.request_outlook_email(d_page, max_wait_sec=60, log_fn=self.log)
+                    if not outlook_mail:
+                        raise RuntimeError("Failed to obtain Outlook mailbox from Unify - X bot in Discord.")
+                    self.alias_email = outlook_mail
+                    self.base_email = outlook_mail
+                    self.creds["email"] = outlook_mail
+                    self.log(f"[Discord Unify-X] Acquired Outlook mailbox: {self.alias_email}")
                 
                 # 2. Warm up guest session on x.com to ensure guest token (gt) and bot management cookies exist
                 try:
@@ -1430,6 +1456,19 @@ class EmailRegistrationSession:
                         except Exception:
                             pass
 
+                        # 3a. Check Discord Unify-X for Outlook verification code autonomously
+                        if self.strategy in ("discord", "unify", "unify_x") and discord_client and d_page and not user_code:
+                            try:
+                                if elapsed % 6 == 0:
+                                    self.log(f"Discord Unify-X: Polling channel for verification code dispatched to '{self.alias_email}'...")
+                                auto_code = discord_client.wait_for_verification_code(d_page, target_email=self.alias_email, timeout_sec=5, log_fn=self.log)
+                                if auto_code and len(re.sub(r'\D', '', auto_code)) >= 6:
+                                    self.log(f"Discord Unify-X: Autonomous extraction succeeded! Intercepted code: {auto_code}!")
+                                    user_code = auto_code
+                                    break
+                            except Exception as d_err:
+                                self.log(f"Discord code polling note: {d_err}")
+
                         # 3. Check IMAP for email verification code autonomously
                         if self.code_type == "email" and not user_code:
                             try:
@@ -1922,9 +1961,14 @@ class EmailRegistrationSession:
                 except Exception as sync_e:
                     self.log(f"Note: Auto-syncing to queue encountered: {sync_e}")
                     
+                if discord_client and d_page:
+                    try:
+                        discord_client.complete_and_wipe(d_page, log_fn=self.log)
+                    except Exception: pass
+
                 self.result_profile = new_profile
                 self.status = "success"
-                self.log(f"SUCCESS: Account [{self.account_id}] (@{self.creds['username']}) successfully created via email alias & HeroSMS!")
+                self.log(f"SUCCESS: Account [{self.account_id}] (@{self.creds['username']}) successfully created via Discord Unify-X Outlook!")
                 return new_profile
                 
             except Exception as e:
@@ -1966,6 +2010,15 @@ class EmailRegistrationSession:
                         stop_cdp_chrome(proc=getattr(self, "chrome_proc", None), port=9222, log_fn=self.log)
                     except Exception as ce:
                         self.log(f"Cleanup note (stop_cdp_chrome): {ce}")
+
+                if discord_client:
+                    try:
+                        discord_client.close()
+                    except Exception: pass
+                elif d_ctx:
+                    try:
+                        d_ctx.close()
+                    except Exception: pass
 
 
 
