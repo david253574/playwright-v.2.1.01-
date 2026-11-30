@@ -127,7 +127,6 @@ def setup_persistent_session(user_data_path, target_login_url="https://x.com"):
             )
             context.add_init_script("Object.defineProperty(navigator, 'webdriver', { get: () => undefined }); Object.defineProperty(navigator, 'gpu', { get: () => undefined }); Object.defineProperty(navigator, 'platform', { get: () => 'Win32' }); Object.defineProperty(navigator, 'deviceMemory', { get: () => 8 }); Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 8 });")
             try:
-                import json, os
                 if os.path.exists('global_config.json'):
                     with open('global_config.json', 'r') as __f:
                         if json.load(__f).get('block_videos', False):
@@ -364,7 +363,6 @@ def force_join_community(profile, comm_url):
             )
             context.add_init_script("Object.defineProperty(navigator, 'webdriver', { get: () => undefined }); Object.defineProperty(navigator, 'gpu', { get: () => undefined }); Object.defineProperty(navigator, 'platform', { get: () => 'Win32' }); Object.defineProperty(navigator, 'deviceMemory', { get: () => 8 }); Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 8 });")
             try:
-                import json, os
                 if os.path.exists('global_config.json'):
                     with open('global_config.json', 'r') as __f:
                         if json.load(__f).get('block_videos', False):
@@ -491,7 +489,6 @@ def fetch_joined_communities(profile):
             )
             context.add_init_script("Object.defineProperty(navigator, 'webdriver', { get: () => undefined }); Object.defineProperty(navigator, 'gpu', { get: () => undefined }); Object.defineProperty(navigator, 'platform', { get: () => 'Win32' }); Object.defineProperty(navigator, 'deviceMemory', { get: () => 8 }); Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 8 });")
             try:
-                import json, os
                 if os.path.exists('global_config.json'):
                     with open('global_config.json', 'r') as __f:
                         if json.load(__f).get('block_videos', False):
@@ -625,7 +622,6 @@ def fetch_joined_communities_manual(profile):
             )
             context.add_init_script("Object.defineProperty(navigator, 'webdriver', { get: () => undefined }); Object.defineProperty(navigator, 'gpu', { get: () => undefined }); Object.defineProperty(navigator, 'platform', { get: () => 'Win32' }); Object.defineProperty(navigator, 'deviceMemory', { get: () => 8 }); Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 8 });")
             try:
-                import json, os
                 if os.path.exists('global_config.json'):
                     with open('global_config.json', 'r') as __f:
                         if json.load(__f).get('block_videos', False):
@@ -759,7 +755,6 @@ def check_cloudflare_status(profile):
             )
             context.add_init_script("Object.defineProperty(navigator, 'webdriver', { get: () => undefined }); Object.defineProperty(navigator, 'gpu', { get: () => undefined }); Object.defineProperty(navigator, 'platform', { get: () => 'Win32' }); Object.defineProperty(navigator, 'deviceMemory', { get: () => 8 }); Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 8 });")
             try:
-                import json, os
                 if os.path.exists('global_config.json'):
                     with open('global_config.json', 'r') as __f:
                         if json.load(__f).get('block_videos', False):
@@ -1004,7 +999,6 @@ def check_suspension_status(profile):
             )
             context.add_init_script("Object.defineProperty(navigator, 'webdriver', { get: () => undefined }); Object.defineProperty(navigator, 'gpu', { get: () => undefined }); Object.defineProperty(navigator, 'platform', { get: () => 'Win32' }); Object.defineProperty(navigator, 'deviceMemory', { get: () => 8 }); Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 8 });")
             try:
-                import json, os
                 if os.path.exists('global_config.json'):
                     with open('global_config.json', 'r') as __f:
                         if json.load(__f).get('block_videos', False):
@@ -1194,7 +1188,6 @@ def process_profile(profile, user_tweet_text, uploaded_media_path=None, selected
             )
             context.add_init_script("Object.defineProperty(navigator, 'webdriver', { get: () => undefined }); Object.defineProperty(navigator, 'gpu', { get: () => undefined }); Object.defineProperty(navigator, 'platform', { get: () => 'Win32' }); Object.defineProperty(navigator, 'deviceMemory', { get: () => 8 }); Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 8 });")
             try:
-                import json, os
                 if os.path.exists('global_config.json'):
                     with open('global_config.json', 'r') as __f:
                         if json.load(__f).get('block_videos', False):
@@ -1649,7 +1642,6 @@ def process_profile(profile, user_tweet_text, uploaded_media_path=None, selected
             post_timeout_ms = config.get("post_timeout_ms", 15000)
             
             def _log_uncertain():
-                import json, os
                 from datetime import datetime, timezone
                 try:
                     history_file = "uncertain_posts.json"
@@ -2054,7 +2046,6 @@ def process_auto_responder(
             )
             context.add_init_script("Object.defineProperty(navigator, 'webdriver', { get: () => undefined }); Object.defineProperty(navigator, 'gpu', { get: () => undefined }); Object.defineProperty(navigator, 'platform', { get: () => 'Win32' }); Object.defineProperty(navigator, 'deviceMemory', { get: () => 8 }); Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 8 });")
             try:
-                import json, os
                 if os.path.exists('global_config.json'):
                     with open('global_config.json', 'r') as __f:
                         if json.load(__f).get('block_videos', False):

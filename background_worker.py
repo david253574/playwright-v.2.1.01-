@@ -27,6 +27,40 @@ from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeo
 from playwright_stealth import Stealth
 from auto_responder_bg import check_auto_responder
 
+def safe_launch_persistent_context(p, **launch_kw):
+    """Launches persistent context with resilient fallback across Windows and Linux."""
+    if os.name == "nt":
+        if "channel" not in launch_kw and "executable_path" not in launch_kw:
+            launch_kw["channel"] = "chrome"
+    else:
+        if "channel" not in launch_kw and "executable_path" not in launch_kw:
+            if os.path.exists("/usr/bin/google-chrome-stable"):
+                launch_kw["executable_path"] = "/usr/bin/google-chrome-stable"
+            elif os.path.exists("/usr/bin/google-chrome"):
+                launch_kw["executable_path"] = "/usr/bin/google-chrome"
+            else:
+                launch_kw["channel"] = "chrome"
+
+    try:
+        return p.chromium.launch_persistent_context(**launch_kw)
+    except Exception as e_launch:
+        if os.name == "nt" and launch_kw.get("channel") == "chrome":
+            try:
+                kw_edge = dict(launch_kw)
+                kw_edge["channel"] = "msedge"
+                return p.chromium.launch_persistent_context(**kw_edge)
+            except Exception:
+                kw_def = dict(launch_kw)
+                kw_def.pop("channel", None)
+                kw_def.pop("executable_path", None)
+                return p.chromium.launch_persistent_context(**kw_def)
+        elif launch_kw.get("channel") or launch_kw.get("executable_path"):
+            kw_def = dict(launch_kw)
+            kw_def.pop("channel", None)
+            kw_def.pop("executable_path", None)
+            return p.chromium.launch_persistent_context(**kw_def)
+        raise e_launch
+
 def log(msg):
     line = f"[{datetime.now().strftime('%H:%M:%S')}] {msg}"
     print(line, flush=True)
@@ -232,31 +266,9 @@ def process_profile(profile, user_tweet_text, uploaded_media_path=None, selected
                 "permissions": ["camera", "microphone"],
                 "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
             }
-            if os.name == "nt":
-                launch_kw["channel"] = "chrome"
-            else:
-                if os.path.exists("/usr/bin/google-chrome-stable"):
-                    launch_kw["executable_path"] = "/usr/bin/google-chrome-stable"
-                elif os.path.exists("/usr/bin/google-chrome"):
-                    launch_kw["executable_path"] = "/usr/bin/google-chrome"
-                else:
-                    launch_kw["channel"] = "chrome"
-
-            try:
-                context = p.chromium.launch_persistent_context(**launch_kw)
-            except Exception as e_launch:
-                if os.name == "nt" and launch_kw.get("channel") == "chrome":
-                    try:
-                        launch_kw["channel"] = "msedge"
-                        context = p.chromium.launch_persistent_context(**launch_kw)
-                    except Exception:
-                        launch_kw.pop("channel", None)
-                        context = p.chromium.launch_persistent_context(**launch_kw)
-                else:
-                    raise e_launch
+            context = safe_launch_persistent_context(p, **launch_kw)
             context.add_init_script("Object.defineProperty(navigator, 'webdriver', { get: () => undefined }); Object.defineProperty(navigator, 'gpu', { get: () => undefined }); Object.defineProperty(navigator, 'platform', { get: () => 'Win32' }); Object.defineProperty(navigator, 'deviceMemory', { get: () => 8 }); Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 8 });")
             try:
-                import json, os
                 if os.path.exists('global_config.json'):
                     with open('global_config.json', 'r') as __f:
                         if json.load(__f).get('block_videos', False):
@@ -800,7 +812,6 @@ def process_profile(profile, user_tweet_text, uploaded_media_path=None, selected
                 post_timeout_ms = max(post_timeout_ms, 45000)
             
             def _log_uncertain():
-                import json, os
                 from datetime import datetime, timezone
                 try:
                     history_file = "uncertain_posts.json"
@@ -1282,31 +1293,9 @@ def engage_with_lead_post(profile, lead_url, action_type="repost_like", reply_te
                 "permissions": ["camera", "microphone"],
                 "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
             }
-            if os.name == "nt":
-                launch_kw["channel"] = "chrome"
-            else:
-                if os.path.exists("/usr/bin/google-chrome-stable"):
-                    launch_kw["executable_path"] = "/usr/bin/google-chrome-stable"
-                elif os.path.exists("/usr/bin/google-chrome"):
-                    launch_kw["executable_path"] = "/usr/bin/google-chrome"
-                else:
-                    launch_kw["channel"] = "chrome"
-
-            try:
-                context = p.chromium.launch_persistent_context(**launch_kw)
-            except Exception as e_launch:
-                if os.name == "nt" and launch_kw.get("channel") == "chrome":
-                    try:
-                        launch_kw["channel"] = "msedge"
-                        context = p.chromium.launch_persistent_context(**launch_kw)
-                    except Exception:
-                        launch_kw.pop("channel", None)
-                        context = p.chromium.launch_persistent_context(**launch_kw)
-                else:
-                    raise e_launch
+            context = safe_launch_persistent_context(p, **launch_kw)
             context.add_init_script("Object.defineProperty(navigator, 'webdriver', { get: () => undefined }); Object.defineProperty(navigator, 'gpu', { get: () => undefined }); Object.defineProperty(navigator, 'platform', { get: () => 'Win32' }); Object.defineProperty(navigator, 'deviceMemory', { get: () => 8 }); Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 8 });")
             try:
-                import json, os
                 if os.path.exists('global_config.json'):
                     with open('global_config.json', 'r') as __f:
                         if json.load(__f).get('block_videos', False):
