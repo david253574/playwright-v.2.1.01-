@@ -171,12 +171,13 @@ def stop_cdp_chrome(port=9222, log_fn=print, proc=None, **kwargs):
                     except Exception: pass
             if log_fn: log_fn("CDP Chrome process cleanly terminated via process handle.")
         except Exception: pass
-    try:
-        subprocess.run(["fuser", "-k", "-9", f"{port}/tcp"], capture_output=True, timeout=5)
-    except Exception: pass
-    try:
-        subprocess.run(f"pkill -9 -f 'remote-debugging-port={port}'", shell=True, capture_output=True, timeout=5)
-    except Exception: pass
+    if os.name != "nt":
+        try:
+            subprocess.run(["fuser", "-k", "-9", f"{port}/tcp"], capture_output=True, timeout=5)
+        except Exception: pass
+        try:
+            subprocess.run(f"pkill -9 -f 'remote-debugging-port={port}'", shell=True, capture_output=True, timeout=5)
+        except Exception: pass
     cdp_dir = os.path.expanduser('~/.config/google-chrome-cdp')
     terminate_chrome_processes(user_data_dir=cdp_dir, port=port, log_fn=log_fn)
 
@@ -463,12 +464,13 @@ class EmailRegistrationSession:
         
         # Terminate any running browser process associated with this profile directory
         if self.user_data_dir and os.path.exists(self.user_data_dir):
-            try:
-                abs_dir = os.path.abspath(self.user_data_dir)
-                import subprocess
-                subprocess.run(f"pkill -9 -f '.*--user-data-dir={abs_dir}'", shell=True, capture_output=True, timeout=2)
-            except Exception:
-                pass
+            if os.name != "nt":
+                try:
+                    abs_dir = os.path.abspath(self.user_data_dir)
+                    import subprocess
+                    subprocess.run(f"pkill -9 -f '.*--user-data-dir={abs_dir}'", shell=True, capture_output=True, timeout=2)
+                except Exception:
+                    pass
         if self.chrome_proc:
             try:
                 self.chrome_proc.terminate()
@@ -518,7 +520,8 @@ class EmailRegistrationSession:
         # Ensure browser window is focused and visible on desktop display :0
         try:
             x_page.bring_to_front()
-            subprocess.run(["wmctrl", "-a", "Chrome"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1.0)
+            if os.name != "nt":
+                subprocess.run(["wmctrl", "-a", "Chrome"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1.0)
         except Exception: pass
 
         face_shot = f"face_challenge_{self.account_id}_manual.png"

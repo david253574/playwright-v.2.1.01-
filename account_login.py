@@ -150,17 +150,18 @@ def terminate_chrome_processes(user_data_dir=None, port=None, log_fn=print):
     the specified user_data_dir or remote debugging port, then cleans up lock files.
     """
     if port:
-        try:
-            subprocess.run(["fuser", "-k", "-9", f"{port}/tcp"], capture_output=True, timeout=5)
-        except Exception: pass
-        try:
-            subprocess.run(f"pkill -9 -f 'remote-debugging-port={port}'", shell=True, capture_output=True, timeout=5)
-        except Exception: pass
+        if os.name != "nt":
+            try:
+                subprocess.run(["fuser", "-k", "-9", f"{port}/tcp"], capture_output=True, timeout=5)
+            except Exception: pass
+            try:
+                subprocess.run(f"pkill -9 -f 'remote-debugging-port={port}'", shell=True, capture_output=True, timeout=5)
+            except Exception: pass
         
     if user_data_dir:
         abs_dir = os.path.abspath(user_data_dir)
         lock_file = os.path.join(abs_dir, "SingletonLock")
-        if os.path.islink(lock_file):
+        if os.name != "nt" and os.path.islink(lock_file):
             try:
                 target = os.readlink(lock_file)
                 parts = target.split("-")
@@ -173,9 +174,10 @@ def terminate_chrome_processes(user_data_dir=None, port=None, log_fn=print):
                     except OSError: pass
             except Exception: pass
             
-        try:
-            subprocess.run(f"pkill -9 -f 'user-data-dir={abs_dir}'", shell=True, capture_output=True, timeout=5)
-        except Exception: pass
+        if os.name != "nt":
+            try:
+                subprocess.run(f"pkill -9 -f 'user-data-dir={abs_dir}'", shell=True, capture_output=True, timeout=5)
+            except Exception: pass
         
         cleanup_profile_locks(abs_dir)
 
@@ -671,14 +673,15 @@ def update_account_profile_standalone(account_id, display_name=None, bio=None, l
         
     cleanup_profile_locks(user_data_dir)
     
-    if os.path.exists("/tmp/.X11-unix/X0"):
-        os.environ["DISPLAY"] = ":0"
-        if os.path.exists("/run/user/1000/gdm/Xauthority"):
-            os.environ["XAUTHORITY"] = "/run/user/1000/gdm/Xauthority"
-        elif os.path.exists(os.path.expanduser("~/.Xauthority")):
-            os.environ["XAUTHORITY"] = os.path.expanduser("~/.Xauthority")
-    elif "DISPLAY" not in os.environ:
-        os.environ["DISPLAY"] = ":99"
+    if os.name != "nt":
+        if os.path.exists("/tmp/.X11-unix/X0"):
+            os.environ["DISPLAY"] = ":0"
+            if os.path.exists("/run/user/1000/gdm/Xauthority"):
+                os.environ["XAUTHORITY"] = "/run/user/1000/gdm/Xauthority"
+            elif os.path.exists(os.path.expanduser("~/.Xauthority")):
+                os.environ["XAUTHORITY"] = os.path.expanduser("~/.Xauthority")
+        elif "DISPLAY" not in os.environ:
+            os.environ["DISPLAY"] = ":99"
         
     log_fn(f"Connecting to [{account_id}] to update profile...")
     with sync_playwright() as p:
@@ -687,14 +690,23 @@ def update_account_profile_standalone(account_id, display_name=None, bio=None, l
             "--no-first-run",
             "--start-maximized"
         ]
-        context = p.chromium.launch_persistent_context(
-            user_data_dir=user_data_dir,
-            channel="chrome",
-            headless=False,
-            args=args,
-            ignore_default_args=STRIP_AUTOMATION_ARGS,
-            no_viewport=True
-        )
+        launch_kw = {
+            "user_data_dir": user_data_dir,
+            "channel": "chrome",
+            "headless": False,
+            "args": args,
+            "ignore_default_args": STRIP_AUTOMATION_ARGS,
+            "no_viewport": True
+        }
+        try:
+            context = p.chromium.launch_persistent_context(**launch_kw)
+        except Exception:
+            try:
+                launch_kw["channel"] = "msedge"
+                context = p.chromium.launch_persistent_context(**launch_kw)
+            except Exception:
+                launch_kw.pop("channel", None)
+                context = p.chromium.launch_persistent_context(**launch_kw)
         page = context.pages[0] if context.pages else context.new_page()
         try:
             ok = update_twitter_profile(
@@ -1492,14 +1504,15 @@ def login_twitter_with_credentials(
     
     # Configure display and stealth environment:
     # Prefer desktop display :0 with native GPU hardware acceleration if available, fallback to :99
-    if os.path.exists("/tmp/.X11-unix/X0"):
-        os.environ["DISPLAY"] = ":0"
-        if os.path.exists("/run/user/1000/gdm/Xauthority"):
-            os.environ["XAUTHORITY"] = "/run/user/1000/gdm/Xauthority"
-        elif os.path.exists(os.path.expanduser("~/.Xauthority")):
-            os.environ["XAUTHORITY"] = os.path.expanduser("~/.Xauthority")
-    elif "DISPLAY" not in os.environ:
-        os.environ["DISPLAY"] = ":99"
+    if os.name != "nt":
+        if os.path.exists("/tmp/.X11-unix/X0"):
+            os.environ["DISPLAY"] = ":0"
+            if os.path.exists("/run/user/1000/gdm/Xauthority"):
+                os.environ["XAUTHORITY"] = "/run/user/1000/gdm/Xauthority"
+            elif os.path.exists(os.path.expanduser("~/.Xauthority")):
+                os.environ["XAUTHORITY"] = os.path.expanduser("~/.Xauthority")
+        elif "DISPLAY" not in os.environ:
+            os.environ["DISPLAY"] = ":99"
     
     log_fn(f"Initiating credential login for [{p_id}] (@{clean_user})...")
     log_fn(f"Target profile folder: {user_data_dir}")
@@ -1509,7 +1522,7 @@ def login_twitter_with_credentials(
         log_fn(f"2FA Authenticator secret registered (Current live PIN: {pin}, {rem}s window).")
     
     with sync_playwright() as p:
-        log_fn("Browser Engine: Native Google Chrome 155 via Patchright (channel='chrome')")
+        log_fn("Browser Engine: Native Google Chrome / Edge via Patchright (channel='chrome')")
         
         args = [
             "--disable-blink-features=AutomationControlled",
@@ -1517,14 +1530,23 @@ def login_twitter_with_credentials(
             "--start-maximized"
         ]
         
-        context = p.chromium.launch_persistent_context(
-            user_data_dir=user_data_dir,
-            channel="chrome",
-            headless=False,
-            args=args,
-            ignore_default_args=STRIP_AUTOMATION_ARGS,
-            no_viewport=True
-        )
+        launch_kw = {
+            "user_data_dir": user_data_dir,
+            "channel": "chrome",
+            "headless": False,
+            "args": args,
+            "ignore_default_args": STRIP_AUTOMATION_ARGS,
+            "no_viewport": True
+        }
+        try:
+            context = p.chromium.launch_persistent_context(**launch_kw)
+        except Exception:
+            try:
+                launch_kw["channel"] = "msedge"
+                context = p.chromium.launch_persistent_context(**launch_kw)
+            except Exception:
+                launch_kw.pop("channel", None)
+                context = p.chromium.launch_persistent_context(**launch_kw)
         
         page = context.pages[0] if context.pages else context.new_page()
         

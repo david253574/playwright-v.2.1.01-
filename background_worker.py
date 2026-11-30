@@ -803,10 +803,17 @@ def process_profile(profile, user_tweet_text, uploaded_media_path=None, selected
                 import json, os
                 from datetime import datetime, timezone
                 try:
-                    import fcntl
                     history_file = "uncertain_posts.json"
                     with open(history_file, "a+") as f:
-                        fcntl.flock(f, fcntl.LOCK_EX)
+                        try:
+                            import fcntl
+                            fcntl.flock(f, fcntl.LOCK_EX)
+                        except Exception:
+                            try:
+                                import msvcrt
+                                f.seek(0)
+                                msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
+                            except Exception: pass
                         f.seek(0)
                         file_content = f.read()
                         history = json.loads(file_content) if file_content.strip() else []
@@ -816,7 +823,15 @@ def process_profile(profile, user_tweet_text, uploaded_media_path=None, selected
                         json.dump(history, f)
                         f.flush()
                         os.fsync(f.fileno())
-                        fcntl.flock(f, fcntl.LOCK_UN)
+                        try:
+                            import fcntl
+                            fcntl.flock(f, fcntl.LOCK_UN)
+                        except Exception:
+                            try:
+                                import msvcrt
+                                f.seek(0)
+                                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+                            except Exception: pass
                 except Exception: pass
 
             response_text = None

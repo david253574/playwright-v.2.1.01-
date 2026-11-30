@@ -44,6 +44,26 @@ except ImportError:
 from playwright_stealth import Stealth
 import community_variator
 
+def safe_launch_persistent_context(p, **launch_kw):
+    """Launches persistent context with resilient fallback from Chrome to Edge to bundled Chromium."""
+    try:
+        return p.chromium.launch_persistent_context(**launch_kw)
+    except Exception as e_launch:
+        if os.name == "nt" and launch_kw.get("channel") == "chrome":
+            try:
+                kw_edge = dict(launch_kw)
+                kw_edge["channel"] = "msedge"
+                return p.chromium.launch_persistent_context(**kw_edge)
+            except Exception:
+                kw_def = dict(launch_kw)
+                kw_def.pop("channel", None)
+                return p.chromium.launch_persistent_context(**kw_def)
+        elif launch_kw.get("channel"):
+            kw_def = dict(launch_kw)
+            kw_def.pop("channel", None)
+            return p.chromium.launch_persistent_context(**kw_def)
+        raise e_launch
+
 def human_pause(min_seconds: float = 2.0, max_seconds: float = 4.0):
     """Simulates user read-time and layout stability checks."""
     time.sleep(random.uniform(min_seconds, max_seconds))
@@ -90,7 +110,8 @@ def setup_persistent_session(user_data_path, target_login_url="https://x.com"):
             if os.name != "nt":
                 browser_env["DISPLAY"] = ":0"  # Force Chrome to the real, visible physical monitor
             
-            context = p.chromium.launch_persistent_context(
+            context = safe_launch_persistent_context(
+                p,
                 user_data_dir=user_data_path,
                 channel="chrome",
                 headless=False,
@@ -333,7 +354,8 @@ def force_join_community(profile, comm_url):
     with sync_playwright() as p:
         context = None
         try:
-            context = p.chromium.launch_persistent_context(
+            context = safe_launch_persistent_context(
+                p,
                 user_data_dir=user_data_dir,
                 channel="chrome",
                 headless=False,
@@ -459,7 +481,8 @@ def fetch_joined_communities(profile):
             return communities
             
         try:
-            context = p.chromium.launch_persistent_context(
+            context = safe_launch_persistent_context(
+                p,
                 user_data_dir=user_data_dir,
                 channel="chrome",
                 headless=False,
@@ -586,7 +609,8 @@ def fetch_joined_communities_manual(profile):
             return communities
             
         try:
-            context = p.chromium.launch_persistent_context(
+            context = safe_launch_persistent_context(
+                p,
                 user_data_dir=user_data_dir,
                 channel="chrome",
                 headless=False,
@@ -719,7 +743,8 @@ def check_cloudflare_status(profile):
             
         context = None
         try:
-            context = p.chromium.launch_persistent_context(
+            context = safe_launch_persistent_context(
+                p,
                 user_data_dir=user_data_dir,
                 channel="chrome",
                 headless=False,
@@ -963,7 +988,8 @@ def check_suspension_status(profile):
             
         context = None
         try:
-            context = p.chromium.launch_persistent_context(
+            context = safe_launch_persistent_context(
+                p,
                 user_data_dir=user_data_dir,
                 channel="chrome",
                 headless=False,
@@ -1152,7 +1178,8 @@ def process_profile(profile, user_tweet_text, uploaded_media_path=None, selected
             return
             
         try:
-            context = p.chromium.launch_persistent_context(
+            context = safe_launch_persistent_context(
+                p,
                 user_data_dir=user_data_dir,
                 channel="chrome",
                 headless=False,
@@ -1625,10 +1652,17 @@ def process_profile(profile, user_tweet_text, uploaded_media_path=None, selected
                 import json, os
                 from datetime import datetime, timezone
                 try:
-                    import fcntl
                     history_file = "uncertain_posts.json"
                     with open(history_file, "a+") as f:
-                        fcntl.flock(f, fcntl.LOCK_EX)
+                        try:
+                            import fcntl
+                            fcntl.flock(f, fcntl.LOCK_EX)
+                        except Exception:
+                            try:
+                                import msvcrt
+                                f.seek(0)
+                                msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
+                            except Exception: pass
                         f.seek(0)
                         file_content = f.read()
                         history = json.loads(file_content) if file_content.strip() else []
@@ -1638,7 +1672,15 @@ def process_profile(profile, user_tweet_text, uploaded_media_path=None, selected
                         json.dump(history, f)
                         f.flush()
                         os.fsync(f.fileno())
-                        fcntl.flock(f, fcntl.LOCK_UN)
+                        try:
+                            import fcntl
+                            fcntl.flock(f, fcntl.LOCK_UN)
+                        except Exception:
+                            try:
+                                import msvcrt
+                                f.seek(0)
+                                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+                            except Exception: pass
                 except Exception: pass
 
             response_text = None
@@ -1996,7 +2038,8 @@ def process_auto_responder(
             return False
             
         try:
-            context = p.chromium.launch_persistent_context(
+            context = safe_launch_persistent_context(
+                p,
                 user_data_dir=user_data_dir,
                 channel="chrome",
                 headless=False,
