@@ -7,11 +7,15 @@ COOLDOWNS_FILE = "browser_cooldowns.json"
 DEFAULT_COOLDOWN_MINUTES = 15
 
 SUPPORTED_ENGINES = {
-    "chrome": "Google Chrome (Desktop)",
-    "firefox": "Mozilla Firefox (Gecko Desktop)",
-    "webkit": "WebKit / Safari (Desktop)",
-    "chrome_mobile": "Google Chrome Mobile (Pixel 7 / Android)",
-    "safari_mobile": "Safari Mobile (iPhone 15 Pro Max)"
+    "chrome": "Google Chrome (Default)",
+    "firefox": "Mozilla Firefox",
+    "camoufox": "Camoufox (Stealth Anti-Detect Firefox)",
+    "opera_mini": "Opera Mini (Private Mobile)",
+    "opera": "Opera Desktop",
+    "msedge": "Microsoft Edge",
+    "brave": "Brave Browser",
+    "webkit": "WebKit / Safari Engine (Desktop)",
+    "safari_mobile": "Safari Mobile (Apple iPhone 15 Pro Max)"
 }
 
 def load_cooldowns() -> Dict[str, Any]:
@@ -128,10 +132,20 @@ def record_engine_used(engine_key: str, account_id: Optional[str] = None):
     """Records that a browser engine was used for account creation, starting its cooldown."""
     eng_clean = (engine_key or "chrome").lower().strip()
     # Normalize aliases
-    if eng_clean in ["google-chrome", "google_chrome"]:
+    if eng_clean in ["google-chrome", "google_chrome", "default"]:
         eng_clean = "chrome"
-    elif eng_clean in ["safari", "webkit_desktop"]:
+    elif eng_clean in ["edge", "microsoft-edge", "microsoft_edge"]:
+        eng_clean = "msedge"
+    elif eng_clean in ["brave-browser", "brave_browser"]:
+        eng_clean = "brave"
+    elif eng_clean in ["opera-desktop", "opera_desktop"]:
+        eng_clean = "opera"
+    elif eng_clean in ["opera-mini", "operamini"]:
+        eng_clean = "opera_mini"
+    elif eng_clean in ["safari", "webkit_desktop", "safari_desktop"]:
         eng_clean = "webkit"
+    elif eng_clean in ["iphone", "iphone15", "safari_ios", "apple_iphone_15_pro_max"]:
+        eng_clean = "safari_mobile"
     elif eng_clean not in SUPPORTED_ENGINES:
         eng_clean = "chrome"
         

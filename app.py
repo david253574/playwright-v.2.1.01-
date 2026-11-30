@@ -7241,11 +7241,15 @@ if page == "Account Creator":
 
             browser_mode_options = [
                 "Auto-Rotate (Pick Longest-Rested Engine)",
-                "Google Chrome (Desktop)",
-                "Mozilla Firefox (Gecko Desktop)",
-                "WebKit / Safari (Desktop)",
-                "Google Chrome Mobile (Pixel 7 / Android)",
-                "Safari Mobile (iPhone 15 Pro Max)"
+                "Google Chrome (Default)",
+                "Mozilla Firefox",
+                "Camoufox (Stealth Anti-Detect Firefox)",
+                "Opera Mini (Private Mobile)",
+                "Opera Desktop",
+                "Microsoft Edge",
+                "Brave Browser",
+                "WebKit / Safari Engine (Desktop)",
+                "Safari Mobile (Apple iPhone 15 Pro Max)"
             ]
             engine_choice = st.selectbox(
                 "Browser Engine Selection",
@@ -7256,11 +7260,15 @@ if page == "Account Creator":
             
             engine_map = {
                 "Auto-Rotate (Pick Longest-Rested Engine)": "auto",
-                "Google Chrome (Desktop)": "chrome",
-                "Mozilla Firefox (Gecko Desktop)": "firefox",
-                "WebKit / Safari (Desktop)": "webkit",
-                "Google Chrome Mobile (Pixel 7 / Android)": "chrome_mobile",
-                "Safari Mobile (iPhone 15 Pro Max)": "safari_mobile"
+                "Google Chrome (Default)": "chrome",
+                "Mozilla Firefox": "firefox",
+                "Camoufox (Stealth Anti-Detect Firefox)": "camoufox",
+                "Opera Mini (Private Mobile)": "opera_mini",
+                "Opera Desktop": "opera",
+                "Microsoft Edge": "msedge",
+                "Brave Browser": "brave",
+                "WebKit / Safari Engine (Desktop)": "webkit",
+                "Safari Mobile (Apple iPhone 15 Pro Max)": "safari_mobile"
             }
             selected_engine_key = engine_map.get(engine_choice, "auto")
 
