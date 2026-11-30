@@ -17,22 +17,31 @@ STEALTH_ARGS = [
     "--disable-renderer-backgrounding"
 ]
 
-STEALTH_INIT_SCRIPT = """
+STEALTH_INIT_SCRIPT_LINUX = """
 try {
-    // 1. Taskbar offset emulation (matches standard desktop geometry)
     if (window.screen) {
         Object.defineProperty(window.screen, 'availHeight', { get: () => window.screen.height - 40, configurable: true });
         Object.defineProperty(window.screen, 'availWidth', { get: () => window.screen.width, configurable: true });
     }
-    // 2. Consistent Linux desktop platform alignment (matches Linux TCP TTL=64 and fonts)
     if (navigator) {
         Object.defineProperty(navigator, 'platform', { get: () => 'Linux x86_64', configurable: true });
         Object.defineProperty(navigator, 'deviceMemory', { get: () => 8, configurable: true });
         Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 4, configurable: true });
     }
-    // WebGL: Keep genuine native host GPU parameters without synthetic spoofing
 } catch(e) {}
 """
+
+STEALTH_INIT_SCRIPT_WIN = """
+try {
+    if (window.screen) {
+        Object.defineProperty(window.screen, 'availHeight', { get: () => window.screen.height - 40, configurable: true });
+        Object.defineProperty(window.screen, 'availWidth', { get: () => window.screen.width, configurable: true });
+    }
+    // On Windows, keep genuine navigator platform and worker concurrency to prevent Prelude worker discrepancies
+} catch(e) {}
+"""
+
+STEALTH_INIT_SCRIPT = STEALTH_INIT_SCRIPT_WIN if os.name == "nt" else STEALTH_INIT_SCRIPT_LINUX
 
 def get_browser_channel():
     if os.name == "nt":

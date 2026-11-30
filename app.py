@@ -1746,6 +1746,9 @@ def process_profile(profile, user_tweet_text, uploaded_media_path=None, selected
 
             # --- COMPOSER INTERACTION ---
             editor_selectors = [
+                'textarea[placeholder*="happening"]',
+                'textarea[aria-label*="happening"]',
+                'textarea[data-input-modality]',
                 'div[data-testid="tweetTextarea_0"] div[role="textbox"]',
                 'div[data-testid="tweetTextarea_0"] [contenteditable="true"]',
                 'div[data-testid="tweetTextarea_0"]', 
@@ -1901,7 +1904,7 @@ def process_profile(profile, user_tweet_text, uploaded_media_path=None, selected
             response_text = None
             
             # Re-locate the post button within the active composer context
-            post_button_selectors = 'button[data-testid="tweetButton"], button[data-testid="tweetButtonInline"], div[data-testid="tweetButton"], button:has-text("Post")'
+            post_button_selectors = 'button[data-testid="tweetButton"], button[data-testid="tweetButtonInline"], div[data-testid="tweetButton"], button:has-text("Post"), button[data-slot="xds-button"]:has-text("Post")'
             if is_modal:
                 post_btn = modal_dialog.locator(post_button_selectors).first
             else:
@@ -5121,7 +5124,15 @@ if page in ["Publish Dashboard", "Content Framework"]:
                                 choice = shuffled_vault[vault_cursor % len(shuffled_vault)]
                                 vault_cursor += 1
                                 raw_msg = choice.get("message", "")
-                                if is_multi_link_promo and multi_promo_links:
+                                if is_amy_only_run:
+                                    # Recurring Vault Run: use AI-generated DM-bait caption (no links)
+                                    try:
+                                        from ai_responder import generate_ai_caption
+                                        ai_cap = generate_ai_caption()
+                                        final_msg = ai_cap if ai_cap else raw_msg
+                                    except Exception:
+                                        final_msg = raw_msg
+                                elif is_multi_link_promo and multi_promo_links:
                                     assigned_link = shuffled_links[link_cursor % len(shuffled_links)]
                                     link_cursor += 1
                                     final_msg = format_promo_message(raw_msg, assigned_link, clean=True)
@@ -5173,7 +5184,8 @@ if page in ["Publish Dashboard", "Content Framework"]:
                                 "job_type": "individual_promo" if is_individual_promo else "standard_post",
                                 "amy_only": is_amy_only_run,
                                 "pin_post": auto_pin_post if is_individual_promo else False,
-                                "clean_links": True if is_multi_link_promo else False,
+                                # Amy-only (Recurring Vault Run) must NEVER append tracking links
+                                "clean_links": False if is_amy_only_run else (True if is_multi_link_promo else False),
                                 "multi_links": multi_promo_links if is_multi_link_promo else [],
                                 "active_drafts": job_active_drafts,
                                 "active_comments": job_active_comments,
@@ -7930,6 +7942,7 @@ if page == "Account Creator":
 
         if "direct_creator_blueprint" not in st.session_state:
             st.session_state.direct_creator_blueprint = account_creator.generate_random_profile()
+        if "direct_creator_acc_id" not in st.session_state:
             st.session_state.direct_creator_acc_id = account_creator.get_next_account_id()
 
         dbp = st.session_state.direct_creator_blueprint
@@ -7956,7 +7969,7 @@ if page == "Account Creator":
 
             target_direct_id = st.text_input(
                 "Profile ID",
-                value=st.session_state.direct_creator_acc_id,
+                value=st.session_state.get("direct_creator_acc_id", account_creator.get_next_account_id()),
                 help="Identifier stored in profiles.json and user_data directory.",
                 key="direct_email_acc_id_field"
             )
@@ -8149,6 +8162,7 @@ if page == "Account Creator":
         if email_prov_mode == ":material/person: Single Account Creation":
             if "email_creator_blueprint" not in st.session_state:
                 st.session_state.email_creator_blueprint = account_creator.generate_random_profile()
+            if "email_creator_acc_id" not in st.session_state:
                 st.session_state.email_creator_acc_id = account_creator.get_next_account_id()
                 
             ebp = st.session_state.email_creator_blueprint
@@ -8176,7 +8190,12 @@ if page == "Account Creator":
                 
                 strat_key = "dot" if "Dot" in strat_choice else ("custom" if "Custom" in strat_choice else "plus")
                 
-                target_e_id = st.text_input("Profile ID", value=st.session_state.email_creator_acc_id, help="Identifier used in profiles.json and user_data directory.", key="input_email_acc_id")
+                target_e_id = st.text_input(
+                    "Profile ID",
+                    value=st.session_state.get("email_creator_acc_id", account_creator.get_next_account_id()),
+                    help="Identifier used in profiles.json and user_data directory.",
+                    key="input_email_acc_id"
+                )
                 
                 if strat_key == "custom":
                     custom_alias_val = st.text_input("Custom Email Alias", value=f"davido.sili93+{target_e_id.replace(' ', '_')}@gmail.com")

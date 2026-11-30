@@ -865,6 +865,21 @@ def process_profile(profile, user_tweet_text, uploaded_media_path=None, selected
             # --- TRACKING & POST CONSTRUCTION ---
             expected_url = ""
             config = url_tracker.get_tracking_config()
+
+            # --- AI CAPTION GENERATION ---
+            # If caption is empty or is a placeholder, auto-generate one via Ollama
+            if not user_tweet_text or not user_tweet_text.strip():
+                try:
+                    from ai_responder import generate_ai_caption
+                    ai_caption = generate_ai_caption()
+                    if ai_caption:
+                        log(f"[{profile['id']}] No caption supplied — AI generated: {repr(ai_caption)}")
+                        user_tweet_text = ai_caption
+                    else:
+                        log(f"[{profile['id']}] AI caption returned empty, leaving caption blank.")
+                except Exception as caption_err:
+                    log(f"[{profile['id']}] AI caption error: {caption_err}")
+
             if not clean_links:
                 if config["enabled"]:
                     if config.get("base_url"):
@@ -877,8 +892,33 @@ def process_profile(profile, user_tweet_text, uploaded_media_path=None, selected
             if len(user_tweet_text) > 280:
                 log(f"[{profile['id']}] Warning: Post text length ({len(user_tweet_text)}) exceeds 280 characters.")
 
+            # Handle any community rule agreements, age-gates, or popup obstructions before waiting for editor
+            try:
+                for rule_btn_sel in [
+                    'button:has-text("Agree and join")',
+                    'button:has-text("Agree")',
+                    'button:has-text("Accept")',
+                    'button:has-text("Got it")',
+                    'button:has-text("Understand")',
+                    'button:has-text("Join")',
+                    'div[role="button"]:has-text("Agree and join")',
+                    'div[role="button"]:has-text("Agree")',
+                    'div[role="button"]:has-text("Accept")',
+                    'div[role="button"]:has-text("Join")'
+                ]:
+                    rule_btn = page.locator(rule_btn_sel).first
+                    if rule_btn.count() > 0 and rule_btn.is_visible(timeout=500):
+                        log(f"[{profile['id']}] Detected community agreement gate, clicking: '{rule_btn_sel}'...")
+                        rule_btn.click(force=True)
+                        time.sleep(1.0)
+                        break
+            except Exception: pass
+
             # --- COMPOSER INTERACTION ---
             editor_selectors = [
+                'textarea[placeholder*="happening"]',
+                'textarea[aria-label*="happening"]',
+                'textarea[data-input-modality]',
                 'div[data-testid="tweetTextarea_0"] div[role="textbox"]',
                 'div[data-testid="tweetTextarea_0"] [contenteditable="true"]',
                 'div[data-testid="tweetTextarea_0"]', 
@@ -934,9 +974,9 @@ def process_profile(profile, user_tweet_text, uploaded_media_path=None, selected
                     is_modal = False
 
                 if is_modal:
-                    composer = modal_dialog.locator('div[data-testid="tweetTextarea_0"] div[role="textbox"], div[data-testid="tweetTextarea_0"] [contenteditable="true"], div[data-testid="tweetTextarea_0"], div[role="textbox"]').first
+                    composer = modal_dialog.locator('textarea[placeholder*="happening"], textarea, div[data-testid="tweetTextarea_0"] div[role="textbox"], div[data-testid="tweetTextarea_0"] [contenteditable="true"], div[data-testid="tweetTextarea_0"], div[role="textbox"]').first
                 else:
-                    composer = page.locator('div[data-testid="tweetTextarea_0"] div[role="textbox"], div[data-testid="tweetTextarea_0"] [contenteditable="true"], div[data-testid="tweetTextarea_0"], div[role="textbox"]').first
+                    composer = page.locator('textarea[placeholder*="happening"], textarea, div[data-testid="tweetTextarea_0"] div[role="textbox"], div[data-testid="tweetTextarea_0"] [contenteditable="true"], div[data-testid="tweetTextarea_0"], div[role="textbox"]').first
 
                 if composer.count() == 0:
                     composer = page.locator(combined_editor).first
@@ -948,16 +988,17 @@ def process_profile(profile, user_tweet_text, uploaded_media_path=None, selected
                 if uploaded_media_path and os.path.exists(uploaded_media_path):
                     media_type_label = "video" if is_video else "image"
                     log(f"[{profile['id']}] Uploading {media_type_label} media: {uploaded_media_path}")
-                    if is_modal and modal_dialog.locator('input[data-testid="fileInput"]').count() > 0:
-                        file_input = modal_dialog.locator('input[data-testid="fileInput"]').first
+                    file_input_selectors = 'input[data-testid="fileInput"], input[type="file"][accept*="image"], input[type="file"][accept*="video"], input[type="file"]'
+                    if is_modal and modal_dialog.locator(file_input_selectors).count() > 0:
+                        file_input = modal_dialog.locator(file_input_selectors).first
                     else:
-                        file_input = page.locator('input[data-testid="fileInput"]').last
+                        file_input = page.locator(file_input_selectors).last
                     if file_input.count() > 0:
                         try:
                             file_input.set_input_files(uploaded_media_path, timeout=12000)
                         except Exception as file_err:
                             log(f"[{profile['id']}] Primary file_input set failed ({file_err}), attempting fallback...")
-                            page.set_input_files('input[data-testid="fileInput"]', uploaded_media_path, timeout=10000)
+                            page.set_input_files(file_input_selectors, uploaded_media_path, timeout=10000)
                         # Wait for media preview / attachment to confirm upload completed
                         try:
                             preview_wait_ms = 45000 if is_video else 15000
@@ -1071,7 +1112,7 @@ def process_profile(profile, user_tweet_text, uploaded_media_path=None, selected
             response_text = None
             
             # Re-locate the post button within the active composer context
-            post_button_selectors = 'button[data-testid="tweetButton"], button[data-testid="tweetButtonInline"], div[data-testid="tweetButton"], button:has-text("Post")'
+            post_button_selectors = 'button[data-testid="tweetButton"], button[data-testid="tweetButtonInline"], div[data-testid="tweetButton"], button:has-text("Post"), button[data-slot="xds-button"]:has-text("Post")'
             if is_modal:
                 post_btn = modal_dialog.locator(post_button_selectors).first
             else:

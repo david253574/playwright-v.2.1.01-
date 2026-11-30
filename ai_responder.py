@@ -203,3 +203,100 @@ def generate_ai_reply(incoming_msg, promo_link=None, model="llama3.2:3b", custom
     except Exception as e:
         print(f"[AI Responder] Ollama generation note: {e}")
         return None
+
+
+# ---------------------------------------------------------------------------
+# Caption Bank: Fallback for when Ollama is offline
+# ---------------------------------------------------------------------------
+CAPTION_FALLBACKS = [
+    "really horny rn 😩 my dms are wide open if u wanna have some fun 👀",
+    "craving attention rn… someone come keep me company in my dms 🥺😏",
+    "bored & needy rn 🙈 slide in my dms if u want sum 👅",
+    "need a bwc in my life rn fr 😮‍💨 dms open babes 🫦",
+    "i'm so touch starved rn 😩 my dms are literally empty come fix that",
+    "who's tryna make my night better 👀 dms open rn~",
+    "pssst… i'm feeling naughty tonight 😏 u know where to find me 👇",
+    "who wants to be my tonight's distraction 🙈 dm me i don't bite… unless u want me to 😈",
+    "lowkey horny af & bored 😮‍💨 first one to dm me gets all my attention 👅",
+    "just woke up needy 🥺 dms open if u wanna talk 😏",
+    "sending good vibes & bad thoughts 😈 dm me if u want both",
+    "someone come ruin my sleep schedule in my dms 😩",
+    "i never turn down a good dm 👀 try me 😏",
+    "my dms are lonely rn 🥺 come say hi… or more than hi 😈",
+    "who's up rn & feeling dangerous 😏 i'm waiting 👇",
+    "needing sum attention rn 🫦 dms open babes don't be shy",
+    "in my feelings & in my dms 😩 come find me",
+    "got the vibe, missing the person 😏 slide in & let's see where it goes",
+]
+
+CAPTION_SYSTEM_PROMPT = """You are writing short, flirty, sexually suggestive social media captions for an adult content creator persona on X (Twitter).
+Goal: Get male followers to slide into the account's DMs.
+Rules:
+1. Write ONE caption only. No explanations, no quotes around it, no intro text.
+2. Keep it under 200 characters.
+3. Sound like a real, horny, playful young woman texting casually. Lowercase. Emojis allowed (😩 😏 👀 🥺 👅 🫦 😈).
+4. Must include a direct or implied invitation to DM (e.g. "dms open", "slide in", "dm me", "come find me").
+5. Can be explicit/suggestive (horny, needy, craving, bwc, etc.) but no graphic slurs.
+6. Vary the tone: sometimes needy/desperate, sometimes confident/teasing, sometimes casual.
+7. NEVER sound like an AI or marketer. Pure in-character real-girl energy."""
+
+
+def generate_ai_caption(model="llama3.2:3b", timeout=20):
+    """
+    Generates a unique flirty DM-bait caption using local Ollama.
+    Falls back to a random pre-written caption if Ollama is unavailable.
+    Returns a caption string.
+    """
+    import random
+
+    if not ensure_ollama_running():
+        return random.choice(CAPTION_FALLBACKS)
+
+    resolved_model = resolve_model_name(model or "llama3.2:3b")
+
+    # Pick a random seed style so each caption is different
+    seed_styles = [
+        "needy and desperate tone",
+        "confident and teasing tone",
+        "casual and bored tone",
+        "playful and mischievous tone",
+        "blunt and direct tone",
+    ]
+    seed = random.choice(seed_styles)
+    user_prompt = f"Write a caption with a {seed}. Make it unique and not like the last one."
+
+    payload = {
+        "model": resolved_model,
+        "messages": [
+            {"role": "system", "content": CAPTION_SYSTEM_PROMPT},
+            {"role": "user", "content": user_prompt}
+        ],
+        "stream": False,
+        "options": {
+            "temperature": 0.95,
+            "top_p": 0.95,
+            "max_tokens": 80
+        }
+    }
+
+    try:
+        req = urllib.request.Request(
+            f"{OLLAMA_BASE_URL}/api/chat",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"}
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            caption = data.get("message", {}).get("content", "").strip()
+            # Strip any wrapping quotes the model may add
+            if (caption.startswith('"') and caption.endswith('"')) or \
+               (caption.startswith("'") and caption.endswith("'")):
+                caption = caption[1:-1].strip()
+            # Truncate hard at 280 chars (Twitter limit)
+            caption = caption[:280]
+            if caption:
+                return caption
+    except Exception as e:
+        print(f"[AI Caption] Ollama caption generation note: {e}")
+
+    return random.choice(CAPTION_FALLBACKS)
