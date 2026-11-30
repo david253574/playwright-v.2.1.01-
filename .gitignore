@@ -105,4 +105,3 @@ fix_*.py
 generate_*.py
 community_assignments.json
 discovery_jobs.json
-threads_engine/storage/

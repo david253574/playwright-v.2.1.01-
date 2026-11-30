@@ -61,6 +61,7 @@ class AccountHealthFlow:
         "we noticed unusual activity",
         "unusual login activity",
         "security check",
+        "checkpoint",
     ]
 
     ACTION_BLOCKED_PHRASES = [
@@ -147,12 +148,10 @@ class AccountHealthFlow:
                 })
                 return result
 
-            # 2. Inspect visible page text and DOM elements on home feed
+            # 2. Inspect page text and DOM elements on home feed
             page_text = ""
             try:
-                body_loc = self.page.locator("body")
-                if await body_loc.count() > 0:
-                    page_text = (await body_loc.inner_text() or "").lower()
+                page_text = (await self.page.content() or "").lower()
             except Exception:
                 pass
 
@@ -198,8 +197,7 @@ class AccountHealthFlow:
                 try:
                     await self.page.goto(profile_url, timeout=35000, wait_until="commit")
                     await asyncio.sleep(2.5)
-                    prof_loc = self.page.locator("body")
-                    prof_text = (await prof_loc.inner_text() or "").lower() if await prof_loc.count() > 0 else ""
+                    prof_text = (await self.page.content() or "").lower()
                     prof_url = (self.page.url or "").lower()
 
                     if "sorry, this page isn't available" in prof_text or "user not found" in prof_text:

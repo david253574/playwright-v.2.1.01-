@@ -61,8 +61,8 @@ class MetaAuthHandler:
                 if not val:
                     continue
 
-                is_http_only = name in ("sessionid", "datr", "rur")
-                same_site = "Lax" if name in ("sessionid", "rur") else "None"
+                is_http_only = name in ("sessionid", "datr")
+                same_site = "Lax" if name == "sessionid" else "None"
 
                 cookie_matrix.append({
                     "name": name,

@@ -342,12 +342,10 @@ class EmailRegistrationSession:
     def __init__(self, account_id=None, base_email="davidosili93@gmail.com", strategy="dot",
                  custom_name=None, custom_username=None, custom_password=None,
                  custom_bio=None, custom_website="https://getmysocial.com/uwuscrettt",
-                 custom_avatar=None, browser_engine="auto", incognito=True,
+                 custom_avatar=None, browser_engine="chrome", incognito=True,
                  auto_vault=True, use_herosms_fallback=False, use_cdp=True, log_fn=print, **kwargs):
         self.account_id = account_id or get_next_account_id()
         self.strategy = strategy
-        self.cooldown_minutes = kwargs.get("cooldown_minutes", 15)
-        self.auto_rotate_browser = kwargs.get("auto_rotate_browser", True) or (browser_engine in ["auto", "rotate", "auto_rotate"])
         direct_input = kwargs.get("direct_email") or kwargs.get("email")
         if direct_input:
             self.base_email = direct_input.strip()
@@ -357,10 +355,6 @@ class EmailRegistrationSession:
             self.base_email = base_email.strip()
             self.alias_email = self.base_email
             self.strategy = "direct"
-        elif self.strategy in ("discord", "unify", "unify_x"):
-            self.base_email = "pending_discord_acquisition@outlook.com"
-            self.alias_email = "pending_discord_acquisition@outlook.com"
-            self.strategy = "discord"
         else:
             self.base_email = base_email.strip()
             self.alias_email = kwargs.get("alias_email") or kwargs.get("custom_alias") or email_alias_manager.get_or_create_alias_for_account(
@@ -379,28 +373,17 @@ class EmailRegistrationSession:
         self.creds = generate_random_profile(
             first_name="Amy" if (custom_name and "amy" in custom_name.lower()) else None
         )
-        is_placeholder_name = (custom_name or "").strip().lower() in ["jessica miller", "jessica"]
-        is_placeholder_user = (custom_username or "").strip().lower() in ["jessica_m102", "user123"]
-
-        if custom_name and not (auto_vault and is_placeholder_name):
-            self.creds["name"] = custom_name.strip()
+        if custom_name: self.creds["name"] = custom_name
         elif auto_vault and female_profile_vault:
             self.creds["name"] = female_profile_vault.get_random_female_name()
             
-        if custom_username and not (auto_vault and is_placeholder_user):
-            self.creds["username"] = custom_username.strip()
-        else:
-            name_parts = self.creds["name"].split()
-            f = name_parts[0].lower()
-            l = name_parts[-1].lower()[:3] if len(name_parts) > 1 else "x"
-            suffix = "".join(random.choices(string.digits, k=3))
-            self.creds["username"] = f"{f}_{l}{suffix}"
+        if custom_username: self.creds["username"] = custom_username
         
-        DEFAULT_PWD = "07058478793David=."
+        DEFAULT_DIRECT_PWD = "07058478793David=."
         if custom_password:
-            self.creds["password"] = custom_password.strip()
-        else:
-            self.creds["password"] = DEFAULT_PWD
+            self.creds["password"] = custom_password
+        elif self.strategy == "direct":
+            self.creds["password"] = DEFAULT_DIRECT_PWD
         
         self.bio = custom_bio
         if not self.bio and auto_vault and female_profile_vault:
@@ -690,34 +673,11 @@ class EmailRegistrationSession:
         if self.strategy == "direct":
             self.log(f"Starting Direct Email Registration for [{self.account_id}] ({mode_label} Browser)...")
             self.log(f"Target Email: {self.alias_email}")
-        elif self.strategy in ("discord", "unify", "unify_x"):
-            self.log(f"Starting Discord Unify-X Registration for [{self.account_id}] ({mode_label} Browser)...")
-            self.log("Mailbox will be dynamically requested from Discord Unify-X bot.")
         else:
             self.log(f"Starting Email Alias Registration for [{self.account_id}] ({mode_label} Browser)...")
             self.log(f"Target Alias: {self.alias_email} (Base: {self.base_email})")
         self.log(f"Profile Blueprint: Name='{self.creds['name']}', Handle='@{self.creds['username']}'")
         
-        # 0. Resolve browser engine with rotation & cooldown check
-        import browser_cooldown_manager
-        chosen_eng = (self.browser_engine or "auto").lower().strip()
-        if chosen_eng in ["auto", "rotate", "auto_rotate"] or getattr(self, "auto_rotate_browser", False):
-            best_eng, is_ready, rem_sec, rot_msg = browser_cooldown_manager.get_next_available_engine(
-                preferred="auto",
-                cooldown_minutes=getattr(self, "cooldown_minutes", 15)
-            )
-            self.log(f"[Browser Rotation] {rot_msg}")
-            if not is_ready:
-                self.log(f"[Browser Rotation Notice] All engines currently cooling down. Selected engine '{best_eng}' has {rem_sec}s remaining.")
-            self.browser_engine = best_eng
-        else:
-            stat = browser_cooldown_manager.get_engine_status(chosen_eng, cooldown_minutes=getattr(self, "cooldown_minutes", 15))
-            if not stat["is_ready"]:
-                self.log(f"[Browser Cooldown Notice] Engine '{chosen_eng}' is currently in cooldown ({stat['cooldown_str']}).")
-
-        # Record browser engine used for cooldown tracking
-        browser_cooldown_manager.record_engine_used(self.browser_engine, self.account_id)
-
         import importlib
         import browser_manager
         importlib.reload(browser_manager)
@@ -734,9 +694,6 @@ class EmailRegistrationSession:
         with pw_factory() as p:
             x_context = None
             hero_context = None
-            discord_client = None
-            d_ctx = None
-            d_page = None
             try:
                 # 1. Setup Display & Hardware GPU Xauthority (identical to Multi-Account Batch setup)
                 browser_manager.setup_display_env()
@@ -811,22 +768,6 @@ class EmailRegistrationSession:
                     self.context = x_context
                     x_page = x_context.pages[0] if x_context.pages else x_context.new_page()
                     self.page = x_page
-
-                # 1b. Launch Discord session to acquire fresh Outlook mailbox from Unify - X channel
-                if self.strategy in ("discord", "unify", "unify_x"):
-                    self.log("[Discord Unify-X] Connecting to Discord session to obtain fresh Outlook mailbox...")
-                    from discord_mailbox_client import DiscordMailboxClient
-                    discord_client = DiscordMailboxClient()
-                    d_ctx, d_page = discord_client.launch_session(p, headless=False, log_fn=self.log)
-                    if not discord_client.ensure_logged_in(d_page, timeout_sec=120, log_fn=self.log):
-                        raise RuntimeError("Discord session not logged in. Please authenticate in the opened Discord window.")
-                    outlook_mail = discord_client.request_outlook_email(d_page, max_wait_sec=60, log_fn=self.log)
-                    if not outlook_mail:
-                        raise RuntimeError("Failed to obtain Outlook mailbox from Unify - X bot in Discord.")
-                    self.alias_email = outlook_mail
-                    self.base_email = outlook_mail
-                    self.creds["email"] = outlook_mail
-                    self.log(f"[Discord Unify-X] Acquired Outlook mailbox: {self.alias_email}")
                 
                 # 2. Warm up guest session on x.com to ensure guest token (gt) and bot management cookies exist
                 try:
@@ -1456,19 +1397,6 @@ class EmailRegistrationSession:
                         except Exception:
                             pass
 
-                        # 3a. Check Discord Unify-X for Outlook verification code autonomously
-                        if self.strategy in ("discord", "unify", "unify_x") and discord_client and d_page and not user_code:
-                            try:
-                                if elapsed % 6 == 0:
-                                    self.log(f"Discord Unify-X: Polling channel for verification code dispatched to '{self.alias_email}'...")
-                                auto_code = discord_client.wait_for_verification_code(d_page, target_email=self.alias_email, timeout_sec=5, log_fn=self.log)
-                                if auto_code and len(re.sub(r'\D', '', auto_code)) >= 6:
-                                    self.log(f"Discord Unify-X: Autonomous extraction succeeded! Intercepted code: {auto_code}!")
-                                    user_code = auto_code
-                                    break
-                            except Exception as d_err:
-                                self.log(f"Discord code polling note: {d_err}")
-
                         # 3. Check IMAP for email verification code autonomously
                         if self.code_type == "email" and not user_code:
                             try:
@@ -1758,11 +1686,6 @@ class EmailRegistrationSession:
                         if switcher.is_visible(timeout=1500):
                             confirmed_user = switcher.inner_text().replace('\n', ' ')
                             self.log(f"Verified authenticated profile on screen: {confirmed_user}")
-                            m_handle = re.search(r'@([a-zA-Z0-9_]+)', confirmed_user)
-                            if m_handle:
-                                real_handle = m_handle.group(1).strip()
-                                self.log(f"Extracted confirmed Twitter handle from session: @{real_handle}")
-                                self.creds["username"] = real_handle
                             break
                     except Exception:
                         pass
@@ -1961,14 +1884,9 @@ class EmailRegistrationSession:
                 except Exception as sync_e:
                     self.log(f"Note: Auto-syncing to queue encountered: {sync_e}")
                     
-                if discord_client and d_page:
-                    try:
-                        discord_client.complete_and_wipe(d_page, log_fn=self.log)
-                    except Exception: pass
-
                 self.result_profile = new_profile
                 self.status = "success"
-                self.log(f"SUCCESS: Account [{self.account_id}] (@{self.creds['username']}) successfully created via Discord Unify-X Outlook!")
+                self.log(f"SUCCESS: Account [{self.account_id}] (@{self.creds['username']}) successfully created via email alias & HeroSMS!")
                 return new_profile
                 
             except Exception as e:
@@ -2010,15 +1928,6 @@ class EmailRegistrationSession:
                         stop_cdp_chrome(proc=getattr(self, "chrome_proc", None), port=9222, log_fn=self.log)
                     except Exception as ce:
                         self.log(f"Cleanup note (stop_cdp_chrome): {ce}")
-
-                if discord_client:
-                    try:
-                        discord_client.close()
-                    except Exception: pass
-                elif d_ctx:
-                    try:
-                        d_ctx.close()
-                    except Exception: pass
 
 
 

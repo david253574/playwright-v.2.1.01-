@@ -133,4 +133,4 @@ class ThreadsEngineConfig:
     timing: InputCadence = field(default_factory=InputCadence)
     proxy: Optional[ProxyConfig] = None
     headless: bool = False
-    threads_base_url: str = "https://www.threads.com"
+    threads_base_url: str = "https://www.threads.net"

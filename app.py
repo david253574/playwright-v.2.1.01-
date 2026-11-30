@@ -7224,11 +7224,10 @@ if page == "Account Creator":
                 time.sleep(4)
                 st.rerun()
 
-    st.header("Account Onboarding & Provisioning")
+    st.header(":material/person_add: Account Onboarding & Provisioning")
     st.write("Provision new accounts via automated SMS rental, email aliases with interactive verification, or directly authenticate existing accounts using credentials and 2FA Authenticator codes.")
     
-    tab_discord, tab_cred, tab_auto, tab_direct_email, tab_email, tab_multimaster, tab_batch = st.tabs([
-        "Discord Unify-X Outlook Creator",
+    tab_cred, tab_auto, tab_direct_email, tab_email, tab_multimaster, tab_batch = st.tabs([
         ":material/key: Direct Credential Login (Username / 2FA TOTP)",
         ":material/smart_toy: Auto-Create via HeroSMS",
         ":material/mark_email_unread: Direct Email Creator (Manual Code Entry)",
@@ -7236,261 +7235,6 @@ if page == "Account Creator":
         ":material/upload_file: Multi-Master Alias Queue (.txt)",
         ":material/timer: Paced Batch Creator (Hourly Automation)"
     ])
-
-    with tab_discord:
-        st.subheader("Discord Unify-X Automated Account Creator")
-        st.write("Provision X accounts automatically using disposable Outlook mailboxes and verification codes provided by the Unify - X Discord bot, with intelligent multi-browser rotation and per-browser cooldown.")
-
-        if "discord_ui_version" not in st.session_state:
-            st.session_state.discord_ui_version = 0
-        if "discord_creator_acc_id" not in st.session_state:
-            st.session_state.discord_creator_acc_id = account_creator.get_next_account_id()
-        if "discord_creator_blueprint" not in st.session_state:
-            st.session_state.discord_creator_blueprint = account_creator.generate_random_profile()
-
-        dbp = st.session_state.get("discord_creator_blueprint") or account_creator.generate_random_profile()
-        target_acc_id_val = st.session_state.get("discord_creator_acc_id") or account_creator.get_next_account_id()
-
-        col_d1, col_d2 = st.columns([0.52, 0.48])
-
-        with col_d1:
-            st.subheader("Profile Blueprint Settings")
-            target_discord_id = st.text_input(
-                "Profile ID",
-                value=target_acc_id_val,
-                help="Identifier used in profiles.json and user_data directory.",
-                key=f"input_discord_acc_id_{st.session_state.discord_ui_version}"
-            )
-
-            c_dn1, c_dn2 = st.columns(2)
-            target_discord_name = c_dn1.text_input(
-                "Full Name",
-                value=dbp.get("name", "Jessica Miller"),
-                key=f"discord_creator_name_input_{st.session_state.discord_ui_version}"
-            )
-            target_discord_user = c_dn2.text_input(
-                "Desired Handle / Username",
-                value=dbp.get("username", "jessica_m102"),
-                key=f"discord_creator_user_input_{st.session_state.discord_ui_version}"
-            )
-
-            target_discord_pwd = st.text_input(
-                "Password",
-                value="07058478793David=.",
-                type="password",
-                key=f"discord_creator_pwd_input_{st.session_state.discord_ui_version}"
-            )
-
-            default_dbio = dbp.get("bio", "")
-            if not default_dbio:
-                try:
-                    import female_profile_vault
-                    default_dbio = female_profile_vault.get_random_female_bio()
-                except Exception:
-                    default_dbio = "Living life with positive vibes | DM open"
-            target_discord_bio = st.text_area(
-                "Profile Bio",
-                value=default_dbio,
-                height=75,
-                help="Bio that will be populated on X during onboarding or profile update.",
-                key=f"discord_creator_bio_input_{st.session_state.discord_ui_version}"
-            )
-
-            col_dbtn1, col_dbtn2 = st.columns([0.4, 0.6])
-            if col_dbtn1.button("Randomize Credentials", key="btn_rand_discord", use_container_width=True):
-                new_bp = account_creator.generate_random_profile()
-                st.session_state.discord_creator_blueprint = new_bp
-                st.session_state.discord_creator_acc_id = account_creator.get_next_account_id()
-                st.session_state.discord_ui_version += 1
-                st.rerun()
-
-            use_df_vault = st.checkbox(
-                "Auto-pick Name and Bio from Female Vault",
-                value=True,
-                help="Picks from curated female names and aesthetic bios.",
-                key="discord_creator_vault_cb"
-            )
-            attach_dweb = st.checkbox(
-                "Attach Website Link",
-                value=True,
-                help="Adds promotional link to profile website field.",
-                key="discord_creator_attach_web_cb"
-            )
-            promo_durl = st.text_input(
-                "Website URL",
-                value=dbp.get("website", "https://getmysocial.com/uwuscrettt"),
-                disabled=not attach_dweb,
-                help="Website link attached to profile.",
-                key="discord_creator_website_url_input"
-            )
-
-        with col_d2:
-            st.subheader("Browser Engine & Cooldown Rotation")
-            import browser_cooldown_manager
-
-            browser_mode_options = [
-                "Auto-Rotate (Pick Longest-Rested Engine)",
-                "Google Chrome (Default)",
-                "Mozilla Firefox",
-                "Camoufox (Stealth Anti-Detect Firefox)",
-                "Opera Mini (Private Mobile)",
-                "Opera Desktop",
-                "Microsoft Edge",
-                "Brave Browser",
-                "WebKit / Safari Engine (Desktop)",
-                "Safari Mobile (Apple iPhone 15 Pro Max)"
-            ]
-            engine_choice = st.selectbox(
-                "Browser Engine Selection",
-                options=browser_mode_options,
-                index=0,
-                key="discord_browser_engine_choice"
-            )
-            
-            engine_map = {
-                "Auto-Rotate (Pick Longest-Rested Engine)": "auto",
-                "Google Chrome (Default)": "chrome",
-                "Mozilla Firefox": "firefox",
-                "Camoufox (Stealth Anti-Detect Firefox)": "camoufox",
-                "Opera Mini (Private Mobile)": "opera_mini",
-                "Opera Desktop": "opera",
-                "Microsoft Edge": "msedge",
-                "Brave Browser": "brave",
-                "WebKit / Safari Engine (Desktop)": "webkit",
-                "Safari Mobile (Apple iPhone 15 Pro Max)": "safari_mobile"
-            }
-            selected_engine_key = engine_map.get(engine_choice, "auto")
-
-            cooldown_val = st.number_input(
-                "Cooldown per Browser (Minutes)",
-                min_value=1,
-                max_value=120,
-                value=15,
-                step=1,
-                help="Duration each browser engine must rest after an account creation before being reused.",
-                key="discord_cooldown_mins_input"
-            )
-
-            st.markdown("**Live Browser Cooldown Status:**")
-            engine_statuses = browser_cooldown_manager.get_all_engine_statuses(cooldown_minutes=int(cooldown_val))
-            table_data = []
-            for s in engine_statuses:
-                table_data.append({
-                    "Browser Engine": s["engine_name"],
-                    "Status": "Ready" if s["is_ready"] else "In Cooldown",
-                    "Cooldown Remaining": s["cooldown_str"],
-                    "Last Used": s["last_used_str"],
-                    "Creations": s["total_creations"]
-                })
-            st.dataframe(table_data, use_container_width=True, hide_index=True)
-
-            next_eng, is_ready, rem_s, rot_msg = browser_cooldown_manager.get_next_available_engine(
-                preferred=selected_engine_key,
-                cooldown_minutes=int(cooldown_val)
-            )
-            if is_ready:
-                st.success(f"Selected: {browser_cooldown_manager.SUPPORTED_ENGINES.get(next_eng, next_eng)} is ready to create now.")
-            else:
-                st.warning(f"Cooldown active: {rot_msg}")
-
-        start_discord_reg = st.button(
-            "Start Account Creation",
-            type="primary",
-            key="btn_start_discord_reg",
-            use_container_width=True
-        )
-
-        st.divider()
-
-        if "discord_reg_session" not in st.session_state:
-            st.session_state.discord_reg_session = None
-
-        if start_discord_reg:
-            import importlib
-            import browser_manager
-            importlib.reload(browser_manager)
-            import account_creator_email
-            importlib.reload(account_creator_email)
-            session = account_creator_email.EmailRegistrationSession(
-                account_id=target_discord_id,
-                base_email="discord_unify@outlook.com",
-                strategy="discord",
-                custom_name=target_discord_name,
-                custom_username=target_discord_user,
-                custom_password=target_discord_pwd,
-                custom_bio=target_discord_bio,
-                custom_website=promo_durl if attach_dweb else "",
-                auto_vault=use_df_vault,
-                use_herosms_fallback=False,
-                use_cdp=(selected_engine_key in ["chrome", "auto"]),
-                browser_engine=selected_engine_key,
-                cooldown_minutes=int(cooldown_val),
-                auto_rotate_browser=(selected_engine_key == "auto"),
-                incognito=True,
-                log_fn=lambda msg: print(f"[{time.strftime('%H:%M:%S')}] {msg}")
-            )
-            session.start_background()
-            st.session_state.discord_reg_session = session
-            st.rerun()
-
-        d_sess = st.session_state.discord_reg_session
-        if d_sess is not None:
-            st.subheader("Execution Live Stream")
-            status_state = "complete" if d_sess.status == "success" else ("error" if d_sess.status == "failed" else "running")
-            status_box = st.status(f"Status: [{d_sess.status.upper()}] - {d_sess.status_detail}", expanded=True, state=status_state)
-
-            with status_box:
-                recent_logs = getattr(d_sess, "logs", [])[-15:]
-                if recent_logs:
-                    st.code("\n".join(recent_logs), language="text")
-
-            if d_sess.status == "awaiting_code":
-                st.info(f"Awaiting verification code dispatched to {d_sess.alias_email}. The bot is actively querying the Discord Unify - X channel and clicking Check now...")
-                
-                code_col1, code_col2, code_col3 = st.columns([0.5, 0.3, 0.2])
-                manual_code_input = code_col1.text_input("6-Digit Code (Optional Manual Fallback)", key="input_discord_manual_code", placeholder="e.g. 750623", max_chars=10)
-                if code_col2.button("Submit Code", type="primary", key="btn_submit_discord_code", use_container_width=True):
-                    if manual_code_input.strip():
-                        d_sess.provide_verification_code(manual_code_input.strip())
-                        st.rerun()
-                if code_col3.button("Cancel", key="btn_cancel_discord_sess", use_container_width=True):
-                    d_sess.cancel()
-                    st.session_state.discord_reg_session = None
-                    st.rerun()
-
-                time.sleep(2)
-                if d_sess.status != "awaiting_code":
-                    st.rerun()
-
-            elif d_sess.status in ["running", "completing"]:
-                st.info(f"Bot working: {d_sess.status_detail}")
-                time.sleep(2)
-                st.rerun()
-
-            elif d_sess.status == "success":
-                st.success(f"Success: Account [{d_sess.account_id}] (@{d_sess.result_profile.get('username')}) created and registered successfully.")
-                r1, r2, r3, r4 = st.columns(4)
-                r1.metric("Profile ID", d_sess.result_profile.get("id"))
-                r2.metric("Handle", f"@{d_sess.result_profile.get('username')}")
-                r3.metric("Outlook Email", d_sess.result_profile.get("email"))
-                r4.metric("Session Token", "Captured" if d_sess.result_profile.get("auth_token") else "Pending")
-
-                if st.button("Create Another Account", key="btn_reset_discord_sess"):
-                    st.session_state.discord_reg_session = None
-                    new_bp = account_creator.generate_random_profile()
-                    st.session_state.discord_creator_blueprint = new_bp
-                    st.session_state.discord_creator_acc_id = account_creator.get_next_account_id()
-                    st.session_state.discord_ui_version += 1
-                    st.rerun()
-
-            elif d_sess.status == "failed":
-                st.error(f"Registration failed: {d_sess.error_message}")
-                if st.button("Dismiss and Retry", key="btn_clear_discord_failed_sess"):
-                    st.session_state.discord_reg_session = None
-                    st.rerun()
-
-            if getattr(d_sess, "last_screenshot", None) and os.path.exists(d_sess.last_screenshot):
-                st.image(d_sess.last_screenshot, caption=f"Live Browser Screen ({d_sess.status})", use_container_width=True)
     
     with tab_cred:
         login_mode = st.radio(
@@ -7861,30 +7605,30 @@ if page == "Account Creator":
                     st.code(tb, language="text")
 
     with tab_auto:
-        st.subheader(":material/smart_toy: Automated Account Creator (HeroSMS)")
-        st.write("Autonomous Twitter / X account provisioner. Rents fresh US numbers from HeroSMS, executes registration via Join Flow with Native Google Chrome 155 via Patchright on display :0, verifies SMS with enforced 20s+ delivery pacing, extracts session tokens, and seeds default booster communities.")
-        
+        st.subheader(":material/smart_toy: Automated Account Creator (HeroSMS / Manual Phone)")
+        st.write("Autonomous Twitter / X account provisioner. Choose between fully automated HeroSMS number rental OR supply your own phone number. The bot executes registration via Join Flow with Native Google Chrome via Patchright on display :0, waits for the SMS PIN, extracts session tokens, seeds default booster communities, and auto-syncs the new account to the Oracle VM.")
+
         st.divider()
-        
+
         # Initialize blueprint state if missing
         if "creator_blueprint" not in st.session_state:
             st.session_state.creator_blueprint = account_creator.generate_random_profile()
             st.session_state.creator_acc_id = account_creator.get_next_account_id()
-            
+
         bp = st.session_state.creator_blueprint
-        
+
         col_cfg1, col_cfg2 = st.columns([0.6, 0.4])
-        
+
         with col_cfg1:
             st.subheader(":material/badge: Account Blueprint")
             c_id, c_name = st.columns(2)
             target_id = c_id.text_input("Profile ID", value=st.session_state.creator_acc_id, help="Identifier used in profiles.json and user_data directory.", key="hero_acc_id_input")
             target_name = c_name.text_input("Full Name", value=bp.get("name", "Jessica Miller"), key="hero_name_input")
-            
+
             c_user, c_pwd = st.columns(2)
             target_username = c_user.text_input("Handle / Username", value=bp.get("username", "jessica_m102"), key="hero_username_input")
             target_password = c_pwd.text_input("Password", value=bp.get("password", "XPromo_Pass!8"), type="password", key="hero_password_input")
-            
+
             c_b1, c_b2, c_b3 = st.columns(3)
             b_month = c_b1.text_input("Birth Month", value=bp.get("birth_month", "5"), disabled=True, key="hero_birth_month_input")
             b_day = c_b2.text_input("Birth Day", value=bp.get("birth_day", "14"), disabled=True, key="hero_birth_day_input")
@@ -7892,14 +7636,39 @@ if page == "Account Creator":
 
             target_auto_bio = st.text_area("Profile Bio", value=bp.get("bio", "soft spoken 18yo college girl ♡ your favorite distraction ↓"), height=75, help="Bio that will be populated on Twitter during onboarding or via profile settings.", key="hero_bio_input")
             target_auto_website = st.text_input("Website URL", value=bp.get("website", "https://getmysocial.com/uwuscrettt"), help="Website link attached to profile. Automatically pulls from Amy link vault if Amy profile is active.", key="hero_website_url_input")
-            
+
         with col_cfg2:
-            st.subheader(":material/settings_suggest: Registration Rules")
-            st.info("Pacing Rule: Strict minimum 20-second initial wait, then polling HeroSMS for up to 4 minutes (with auto-resends at 60s and 120s).")
-            st.info("Service Target: Twitter / X (US virtual phone line).")
+            st.subheader(":material/settings_suggest: Phone Number Source")
+
+            # ── NEW: Phone source toggle ──────────────────────────────────────────
+            phone_source = st.radio(
+                "Phone Number Source",
+                options=[":material/smart_toy: HeroSMS (Automatic Rental)", ":material/dialpad: Manual Phone Number (Enter Yourself)"],
+                index=0,
+                horizontal=False,
+                key="hero_phone_source_radio",
+                help="HeroSMS automatically rents a fresh US number. Manual lets you enter your own number — the bot will pause and wait for you to type the PIN after Twitter sends the SMS."
+            )
+            use_manual_phone = "Manual" in phone_source
+
+            if use_manual_phone:
+                manual_phone_input = st.text_input(
+                    "Your Phone Number (10 digits, US format)",
+                    placeholder="e.g. 2015551234",
+                    max_chars=15,
+                    help="Enter your personal or virtual phone number. Twitter will send an SMS PIN to this number. The bot will pause and wait for you to enter the PIN below.",
+                    key="hero_manual_phone_input"
+                )
+                st.info(":material/sms: After submitting the form, the bot will navigate to X, enter your number, and pause. When Twitter sends the PIN to your phone, enter it in the **PIN Entry** box that appears below.")
+            else:
+                manual_phone_input = None
+                st.info("Pacing Rule: Strict minimum 20-second initial wait, then polling HeroSMS for up to 4 minutes (with auto-resends at 60s and 120s).")
+                st.info("Service Target: Twitter / X (US virtual phone line).")
+
             st.info("Profile Setup: Automatically applies Display Name, Bio, and Website link directly via Twitter Settings.")
             st.info("Community Seeding: Automatically pre-populates Free Trade (18+) and Nude Trades (18+).")
-            st.info("Display Pipeline: Executes stealth Chromium on display :99.")
+            st.info(":material/cloud_sync: Oracle VM Sync: Account is automatically pushed to the Oracle VM after successful creation.")
+
             single_hero_engine = st.selectbox(
                 "Browser Engine",
                 [
@@ -7936,81 +7705,224 @@ if page == "Account Creator":
                 help="Creates account in an isolated private/incognito window without persistent browser state.",
                 key="single_hero_incognito_cb"
             )
-            
+
         col_act1, col_act2 = st.columns([0.3, 0.7])
         if col_act1.button(":material/shuffle: Randomize Credentials", use_container_width=True):
             st.session_state.creator_blueprint = account_creator.generate_random_profile()
             st.session_state.creator_acc_id = account_creator.get_next_account_id()
             st.rerun()
-            
-        start_creation = col_act2.button(":material/rocket_launch: Start Automated Account Creation", type="primary", use_container_width=True)
-        
+
+        start_label = ":material/rocket_launch: Start Account Creation (Manual PIN)" if use_manual_phone else ":material/rocket_launch: Start Automated Account Creation"
+        start_creation = col_act2.button(start_label, type="primary", use_container_width=True)
+
         st.divider()
-        
+
+        # ── STATE: manual PIN session (thread-safe shared dict) ───────────────────
+        if "hero_manual_state" not in st.session_state:
+            st.session_state.hero_manual_state = None
+
         if start_creation:
-            st.subheader(":material/terminal: Execution Live Stream")
-            status_box = st.status(f"Starting account creation pipeline for [{target_id}]...", expanded=True)
-            log_placeholder = st.empty()
-            log_messages = []
-            
-            def ui_logger(msg):
-                ts = time.strftime("%H:%M:%S")
-                formatted_msg = f"[{ts}] {msg}"
-                log_messages.append(formatted_msg)
-                status_box.write(formatted_msg)
-                log_placeholder.text_area("Live Output Log", value="\n".join(log_messages), height=260)
-                
-            captcha_placeholder = st.empty()
-            
-            try:
-                # Clean up old captcha artifacts before starting new run
+            if use_manual_phone and not (manual_phone_input or "").strip():
+                st.error("Please enter a phone number before starting creation in Manual Phone mode.")
+            else:
+                # Clean up old captcha artifacts
                 if os.path.exists(f"captcha_{target_id}.png"):
                     try: os.remove(f"captcha_{target_id}.png")
                     except Exception: pass
-                    
-                with st.spinner("Automating HeroSMS rental and X registration..."):
-                    import importlib
-                    import browser_manager
-                    importlib.reload(browser_manager)
-                    import account_creator
-                    importlib.reload(account_creator)
-                    created_profile = account_creator.create_twitter_account(
-                        custom_id=target_id,
-                        custom_name=target_name,
-                        custom_username=target_username,
-                        custom_password=target_password,
-                        bio=target_auto_bio,
-                        website=target_auto_website,
-                        log_fn=ui_logger,
-                        browser_engine=chosen_hero_engine,
-                        incognito=single_hero_incognito
-                    )
-                    
-                status_box.update(label=f"Account [{target_id}] successfully created and registered!", state="complete", expanded=False)
-                st.success(f"SUCCESS: Account [{target_id}] (@{created_profile['username']}) successfully created!")
-                
-                # Display results card
+
+                import importlib
+                import browser_manager
+                importlib.reload(browser_manager)
+                import account_creator
+                importlib.reload(account_creator)
+
+                if use_manual_phone:
+                    # ── MANUAL PHONE: run in a background thread, block on PIN event ──
+                    import threading
+                    shared_state = {
+                        "pin_event": threading.Event(),
+                        "pin_value": None,
+                        "result": None,
+                        "error": None,
+                        "running": True,
+                        "logs": [],
+                        "phone_sent": (manual_phone_input or "").strip(),
+                        "awaiting_pin": False,
+                        "account_id": target_id,
+                    }
+                    st.session_state.hero_manual_state = shared_state
+
+                    def _bg_log(msg, _st=shared_state):
+                        _st["logs"].append(f"[{time.strftime('%H:%M:%S')}] {msg}")
+                        if "Waiting for PIN entry from UI" in msg or "SMS PIN dispatched" in msg:
+                            _st["awaiting_pin"] = True
+
+                    def _pin_callback(_st=shared_state):
+                        _st["awaiting_pin"] = True
+                        _st["pin_event"].wait(timeout=600)  # wait up to 10 minutes
+                        return _st["pin_value"]
+
+                    _t_id = target_id
+                    _t_name = target_name
+                    _t_user = target_username
+                    _t_pwd = target_password
+                    _t_bio = target_auto_bio
+                    _t_web = target_auto_website
+                    _t_eng = chosen_hero_engine
+                    _t_inc = single_hero_incognito
+                    _t_phone = (manual_phone_input or "").strip()
+
+                    def _run_creation(_st=shared_state):
+                        try:
+                            result = account_creator.create_twitter_account(
+                                custom_id=_t_id,
+                                custom_name=_t_name,
+                                custom_username=_t_user,
+                                custom_password=_t_pwd,
+                                bio=_t_bio,
+                                website=_t_web,
+                                log_fn=_bg_log,
+                                browser_engine=_t_eng,
+                                incognito=_t_inc,
+                                manual_phone=_t_phone,
+                                pin_callback=_pin_callback
+                            )
+                            _st["result"] = result
+                        except Exception as e:
+                            _st["error"] = str(e)
+                        finally:
+                            _st["running"] = False
+                            _st["awaiting_pin"] = False
+
+                    t = threading.Thread(target=_run_creation, daemon=True)
+                    t.start()
+                    st.rerun()
+
+                else:
+                    # ── HEROSMS: synchronous as before (runs in Streamlit's main thread) ──
+                    st.subheader(":material/terminal: Execution Live Stream")
+                    status_box = st.status(f"Starting account creation pipeline for [{target_id}]...", expanded=True)
+                    log_placeholder = st.empty()
+                    log_messages = []
+
+                    def ui_logger(msg):
+                        ts = time.strftime("%H:%M:%S")
+                        formatted_msg = f"[{ts}] {msg}"
+                        log_messages.append(formatted_msg)
+                        status_box.write(formatted_msg)
+                        log_placeholder.text_area("Live Output Log", value="\n".join(log_messages), height=260)
+
+                    try:
+                        with st.spinner("Automating HeroSMS rental and X registration..."):
+                            created_profile = account_creator.create_twitter_account(
+                                custom_id=target_id,
+                                custom_name=target_name,
+                                custom_username=target_username,
+                                custom_password=target_password,
+                                bio=target_auto_bio,
+                                website=target_auto_website,
+                                log_fn=ui_logger,
+                                browser_engine=chosen_hero_engine,
+                                incognito=single_hero_incognito
+                            )
+
+                        status_box.update(label=f"Account [{target_id}] successfully created and registered!", state="complete", expanded=False)
+                        st.success(f"SUCCESS: Account [{target_id}] (@{created_profile['username']}) successfully created!")
+
+                        st.subheader(":material/verified: Registered Account Summary")
+                        r1, r2, r3, r4 = st.columns(4)
+                        r1.metric("Profile ID", created_profile.get("id"))
+                        r2.metric("Handle", f"@{created_profile.get('username')}")
+                        r3.metric("Phone", created_profile.get("phone", "N/A"))
+                        r4.metric("Session Token", "Captured" if created_profile.get("auth_token") else "Pending")
+
+                        st.session_state.creator_blueprint = account_creator.generate_random_profile()
+                        st.session_state.creator_acc_id = account_creator.get_next_account_id()
+
+                        if st.button(":material/arrow_forward: View in Manage Accounts", key="btn_view_manage_auto", use_container_width=True):
+                            st.session_state.current_page = "Manage Accounts"
+                            st.rerun()
+
+                    except Exception as exc:
+                        status_box.update(label=f"Creation pipeline halted: {exc}", state="error", expanded=True)
+                        st.error(f"Error during account creation: {exc}")
+                        if os.path.exists(f"captcha_{target_id}.png"):
+                            st.warning("Arkose Labs Captcha Challenge was detected:")
+                            st.image(f"captcha_{target_id}.png", caption="Captcha Screen Capture", use_container_width=True)
+
+        # ── MANUAL PHONE: live monitor while running ──────────────────────────────
+        hm_state = st.session_state.get("hero_manual_state")
+        if hm_state and (hm_state.get("running") or hm_state.get("result") or hm_state.get("error")):
+            st.subheader(":material/terminal: Manual Phone Creation — Live Stream")
+            hm_acc_id = hm_state.get("account_id", target_id)
+
+            # Log terminal
+            live_logs = hm_state.get("logs", [])
+            st.text_area("Live Output Log", value="\n".join(live_logs), height=200, key="hero_manual_log_area", disabled=True)
+
+            # Screenshot
+            if os.path.exists(f"captcha_{hm_acc_id}.png"):
+                st.image(f"captcha_{hm_acc_id}.png", caption="Live Browser Snapshot", use_container_width=True)
+
+            # ── PIN ENTRY CARD ────────────────────────────────────────────────────
+            if hm_state.get("awaiting_pin"):
+                sent_to = hm_state.get("phone_sent", "your phone")
+                st.warning(f":material/sms: **SMS PIN Sent!** Twitter dispatched a verification code to **`+1 {sent_to}`**.")
+                st.markdown("**Enter the PIN you received below — the bot is paused and waiting:**")
+
+                pin_col1, pin_col2, pin_col3 = st.columns([0.5, 0.3, 0.2])
+                manual_pin_entry = pin_col1.text_input(
+                    "6-Digit SMS PIN",
+                    placeholder="e.g. 483920",
+                    max_chars=10,
+                    key="hero_manual_pin_entry_field"
+                )
+                if pin_col2.button(":material/send: Submit PIN", type="primary", use_container_width=True, key="btn_submit_hero_manual_pin"):
+                    if manual_pin_entry.strip():
+                        hm_state["pin_value"] = manual_pin_entry.strip()
+                        hm_state["awaiting_pin"] = False
+                        hm_state["pin_event"].set()
+                        st.success(f"PIN submitted: {manual_pin_entry.strip()}. Bot resuming...")
+                        st.rerun()
+                    else:
+                        st.error("Please enter the PIN first.")
+                if pin_col3.button(":material/cancel: Cancel", use_container_width=True, key="btn_cancel_hero_manual_pin"):
+                    hm_state["pin_value"] = ""
+                    hm_state["running"] = False
+                    hm_state["awaiting_pin"] = False
+                    hm_state["pin_event"].set()
+                    st.warning("Creation cancelled.")
+                    st.rerun()
+
+            elif hm_state.get("running"):
+                st.info(":material/hourglass_top: Bot is running in background — submitting phone, handling Twitter flows...")
+                time.sleep(3)
+                st.rerun()
+
+            # ── RESULT ───────────────────────────────────────────────────────────
+            if hm_state.get("result"):
+                created_profile = hm_state["result"]
+                st.success(f"SUCCESS: Account [{created_profile.get('id')}] (@{created_profile.get('username')}) created and synced to Oracle VM!")
                 st.subheader(":material/verified: Registered Account Summary")
                 r1, r2, r3, r4 = st.columns(4)
                 r1.metric("Profile ID", created_profile.get("id"))
                 r2.metric("Handle", f"@{created_profile.get('username')}")
                 r3.metric("Phone", created_profile.get("phone", "N/A"))
                 r4.metric("Session Token", "Captured" if created_profile.get("auth_token") else "Pending")
-                
-                # Reset blueprint for next account
-                st.session_state.creator_blueprint = account_creator.generate_random_profile()
-                st.session_state.creator_acc_id = account_creator.get_next_account_id()
-                
-                if st.button(":material/arrow_forward: View in Manage Accounts", key="btn_view_manage_auto", use_container_width=True):
-                    st.session_state.current_page = "Manage Accounts"
+
+                if st.button(":material/add_circle: Create Another Account", key="btn_hero_manual_reset"):
+                    st.session_state.hero_manual_state = None
+                    st.session_state.creator_blueprint = account_creator.generate_random_profile()
+                    st.session_state.creator_acc_id = account_creator.get_next_account_id()
                     st.rerun()
-                    
-            except Exception as exc:
-                status_box.update(label=f"Creation pipeline halted: {exc}", state="error", expanded=True)
-                st.error(f"Error during account creation: {exc}")
-                if os.path.exists(f"captcha_{target_id}.png"):
-                    st.warning("Arkose Labs Captcha Challenge was detected:")
-                    st.image(f"captcha_{target_id}.png", caption="Captcha Screen Capture", use_container_width=True)
+
+            elif hm_state.get("error"):
+                st.error(f"Creation failed: {hm_state['error']}")
+                if os.path.exists(f"captcha_{hm_acc_id}.png"):
+                    st.image(f"captcha_{hm_acc_id}.png", caption="Captcha Screen Capture", use_container_width=True)
+                if st.button(":material/refresh: Dismiss & Retry", key="btn_hero_manual_clear_error"):
+                    st.session_state.hero_manual_state = None
+                    st.rerun()
 
     with tab_direct_email:
         st.subheader(":material/mark_email_unread: Direct Email Account Creator (Manual Code Entry)")

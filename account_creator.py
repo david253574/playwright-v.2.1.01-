@@ -174,7 +174,8 @@ def generate_random_profile(first_name=None, **kwargs):
     suffix = "".join(random.choices(string.digits, k=3))
     handle = f"{fname.lower()}_{lname.lower()[:3]}{suffix}"
     
-    password = "07058478793David=."
+    pwd_suffix = "".join(random.choices(string.ascii_letters + string.digits, k=6))
+    password = f"XPromo_{pwd_suffix}!8"
     
     b_month = str(random.randint(1, 12))
     b_day = str(random.randint(1, 28))
@@ -591,7 +592,7 @@ def fill_individual_setup_screens_if_present(x_page, creds, log_fn=print):
 
         # Case 1: Separate Password screen ("You'll need a password")
         if pwd_inp.is_visible(timeout=800) and not user_inp.is_visible() and not name_inp.is_visible():
-            target_pwd = creds.get("password", "07058478793David=.")
+            target_pwd = creds.get("password", "XPromo_Pass!8")
             log_fn("Single Password setup screen active. Entering password...")
             safe_type_input(x_page, pwd_inp, target_pwd)
             time.sleep(0.5)
@@ -682,7 +683,7 @@ def fill_unified_setup_if_present(x_page, creds, log_fn=print, max_wait_sec=25):
 
                 # 2. Fill Password
                 if pwd_inp.is_visible():
-                    target_pwd = creds.get("password", "07058478793David=.")
+                    target_pwd = creds.get("password", "XPromo_Pass!8")
                     cur_pwd = ""
                     try: cur_pwd = pwd_inp.input_value()
                     except Exception: pass
@@ -1495,15 +1496,26 @@ def handle_full_post_sms_flow(x_page, x_context, creds, log_fn=print, max_wait_s
         
     return bool(auth_cookie) or ("/home" in x_page.url)
 
-def create_twitter_account(custom_id=None, custom_name=None, custom_username=None, custom_password=None, bio=None, website=None, log_fn=print, avatar_path=None, browser_engine="chrome", incognito=True, **kwargs):
+def create_twitter_account(custom_id=None, custom_name=None, custom_username=None, custom_password=None, bio=None, website=None, log_fn=print, avatar_path=None, browser_engine="chrome", incognito=True, manual_phone=None, pin_callback=None, **kwargs):
     """
     Executes the full automated account creation pipeline:
-    1. Obtains a US phone number via HeroSMS.
+    1. Obtains a US phone number via HeroSMS OR uses a manually supplied number.
     2. Opens X Join Flow on virtual display :99.
     3. Fills phone number and random adult birthday.
-    4. Enforces minimum 20s wait before capturing SMS code from HeroSMS.
+    4. Enforces minimum 20s wait before capturing SMS code from HeroSMS
+       (or, in manual mode, calls pin_callback() and waits for the user to supply the PIN).
     5. Fills SMS code, Name, Username, and Password.
     6. Saves session into user_data and registers account in profiles.json.
+    7. Auto-syncs the new account to the Oracle VM via oracle_syncer.
+
+    Args:
+        manual_phone (str | None): If supplied, skip HeroSMS rental and use this
+            exact phone number instead (e.g. "2015551234" or "+12015551234").
+        pin_callback (callable | None): Used only when manual_phone is set.
+            Called with no arguments after the bot submits the phone number and
+            Twitter dispatches the SMS PIN. Must BLOCK until the PIN is available
+            and return the PIN string (e.g. "483920").  If None, the function
+            will raise RuntimeError in manual mode.
     """
     account_id = custom_id or get_next_account_id()
     user_data_dir = os.path.abspath(f"./user_data/{account_id}")
@@ -1565,13 +1577,15 @@ def create_twitter_account(custom_id=None, custom_name=None, custom_username=Non
         x_context = None
         
         try:
-            # 1. Setup HeroSMS Browser Context
-            cleanup_profile_locks("./user_data/herosms_session")
-            hero_context = p.chromium.launch_persistent_context(
-                user_data_dir="./user_data/herosms_session",
-                headless=True
-            )
-            hero_page = hero_context.pages[0] if hero_context.pages else hero_context.new_page()
+            # 1. Setup HeroSMS Browser Context (skip in manual phone mode)
+            hero_page = None
+            if not manual_phone:
+                cleanup_profile_locks("./user_data/herosms_session")
+                hero_context = p.chromium.launch_persistent_context(
+                    user_data_dir="./user_data/herosms_session",
+                    headless=True
+                )
+                hero_page = hero_context.pages[0] if hero_context.pages else hero_context.new_page()
             
             # 2. Launch Registration Context via browser_manager on Display :0 or :99
             import browser_manager
@@ -1594,45 +1608,28 @@ def create_twitter_account(custom_id=None, custom_name=None, custom_username=Non
             log_fn("Opening X phone signup dialog...")
             dialog, phone_input = prepare_phone_input_dialog(x_page, log_fn=log_fn)
                 
-            # 4. Acquire Number & Submit with Auto-Retry
+            # 4. Acquire Number & Submit
             phone_number = None
             sms_code = None
-            for p_try in range(4):
-                if os.path.exists("batch_creator.stop") or (x_page and x_page.is_closed()):
-                    log_fn("[Notice] Account creation cancelled or browser closed by user. Aborting.")
-                    if phone_number:
-                        hero.cancel_rental(hero_page, getattr(hero, "current_rental_id", None), log_fn=log_fn)
-                    return None
-                log_fn(f"HeroSMS: Requesting fresh US number (attempt {p_try+1}/4)...")
-                try:
-                    phone_number = hero.request_phone_number(hero_page, log_fn=log_fn)
-                except Exception as ne:
-                    log_fn(f"HeroSMS: Allocation note: {ne}")
-                    time.sleep(3.0)
-                    continue
-                    
-                if not phone_number:
-                    continue
-                    
-                digits = re.sub(r'\D', '', phone_number)
-                us_phone_10 = digits[-10:] if len(digits) >= 10 else digits
-                log_fn(f"Entering target phone: +1 {us_phone_10}...")
-                
-                # Ensure phone input is active and genuine
+
+            # ── MANUAL PHONE MODE ──────────────────────────────────────────────────
+            if manual_phone:
+                raw_digits = re.sub(r'\D', '', str(manual_phone))
+                us_phone_10 = raw_digits[-10:] if len(raw_digits) >= 10 else raw_digits
+                phone_number = us_phone_10
+                log_fn(f"[Manual Phone Mode] Using supplied number: +1 {us_phone_10}")
+
+                # Ensure phone input is active
                 dialog, phone_input = prepare_phone_input_dialog(x_page, log_fn=log_fn)
                 if not phone_input.is_visible(timeout=8000):
                     log_fn("[Warning] Phone input not visible; attempting to restore signup dialog...")
                     x_page.goto("https://x.com/i/flow/signup", wait_until="domcontentloaded", timeout=75000)
                     time.sleep(3.0)
                     dialog, phone_input = prepare_phone_input_dialog(x_page, log_fn=log_fn)
-                
+
                 if not phone_input.is_visible(timeout=8000):
                     x_page.screenshot(path=f"missing_phone_{account_id}.png")
-                    log_fn("[Error] Phone input is not visible on page. Canceling rental and trying replacement...")
-                    hero.cancel_rental(hero_page, getattr(hero, "current_rental_id", None), log_fn=log_fn)
-                    phone_number = None
-                    time.sleep(2.0)
-                    continue
+                    raise Exception("Phone input not visible on page even after restoration. Cannot proceed in manual phone mode.")
 
                 human_click(x_page, phone_input)
                 time.sleep(0.2)
@@ -1641,26 +1638,25 @@ def create_twitter_account(custom_id=None, custom_name=None, custom_username=Non
                 time.sleep(0.3)
                 human_type(phone_input, us_phone_10)
                 time.sleep(random.uniform(0.8, 1.5))
-                
-                # Submit phone via active button on dialog
+
+                # Submit phone
                 cont_btn = x_page.locator('button:has-text("Continue"):visible, button:has-text("Next"):visible, button[type="submit"]:visible').last
                 if cont_btn.is_visible(timeout=3000):
                     human_click(x_page, cont_btn)
                 time.sleep(4.0)
-                
-                # Check for rejection or risk flags
-                err_el = x_page.locator('text="Sorry, something is not right", text="Please try using a different method", text="We couldn\'t send you a text message", text="Please enter a valid phone number", text="Unsupported phone number", text="This phone number has already been used", text="Phone number already in use"').first
+
+                # Check for rejection
+                err_el = x_page.locator(
+                    'text="Sorry, something is not right", text="Please try using a different method", '
+                    'text="We couldn\'t send you a text message", text="Please enter a valid phone number", '
+                    'text="Unsupported phone number", text="This phone number has already been used", '
+                    'text="Phone number already in use"'
+                ).first
                 if err_el.is_visible(timeout=2000):
-                    log_fn(f"[Notice] Phone +1 {us_phone_10} flagged by Twitter. Canceling rental & requesting replacement...")
-                    hero.cancel_rental(hero_page, getattr(hero, "current_rental_id", None), log_fn=log_fn)
-                    phone_number = None
-                    time.sleep(2.0)
-                    continue
-                else:
-                    log_fn(f"Phone +1 {us_phone_10} accepted by registration system!")
-                    
-                # Dismiss confirmation modal (e.g. "We'll text your verification code...")
-                # Note: must match exact text "OK" so it never mistakenly clicks "Accept all cookies" or "Leave"!
+                    raise Exception(f"Manual phone +1 {us_phone_10} was rejected by Twitter. Please try a different number.")
+                log_fn(f"Phone +1 {us_phone_10} accepted by registration system!")
+
+                # Dismiss OK / confirmation modals
                 dismiss_leave_signup_if_present(x_page, log_fn=log_fn)
                 handle_connect_friends_if_present(x_page, log_fn=log_fn)
                 ok_modal = x_page.locator(
@@ -1677,95 +1673,220 @@ def create_twitter_account(custom_id=None, custom_name=None, custom_username=Non
                     log_fn("Confirming phone verification dispatch modal (OK)...")
                     human_click(x_page, ok_modal)
                     time.sleep(2.0)
-                
-                # Check for friends prompt if presented around phone submit
+
                 handle_connect_friends_if_present(x_page, log_fn=log_fn)
-                
-                # Birthday Step (if prompted before or around verification)
                 fill_birthday_if_present(x_page, creds, log_fn)
-                    
-                # Check for Security Verification (Face Liveness or Captcha)
+
+                # Security checks in manual mode too
                 dialog_text = dialog.inner_text() if dialog.is_visible() else ""
                 face_btn = x_page.locator('button:has-text("Confirm with Face"), div[role="button"]:has-text("Confirm with Face")').first
                 if "Confirm with Face" in dialog_text or "Confirm you're a human" in dialog_text or face_btn.is_visible():
-                    log_fn("[Security Notice] Twitter Prelude Biometric / Face verification challenge detected ('Confirm you\'re a human').")
                     x_page.screenshot(path=f"captcha_{account_id}.png")
-                    x_page.screenshot(path="captcha_alert.png")
-                    try:
-                        with open("bot_status.json", "w") as sf:
-                            json.dump({"profile": account_id, "username": creds["username"], "status": "Biometric / Face Challenge (Manual Operator Required)"}, sf)
-                    except Exception: pass
-                    
-                    try:
-                        from telegram_notifier import send_challenge_alert
-                        send_challenge_alert("Biometric / Face Verification (Manual Required)", creds.get("username", account_id), screenshot_path="captcha_alert.png")
-                    except Exception as te:
-                        log_fn(f"[Telegram Notice] Alert could not be dispatched: {te}")
-
-                    halted_shot = f"face_challenge_{account_id}_manual.png"
-                    try:
-                        x_page.screenshot(path=halted_shot)
-                        log_fn(f"Preserved diagnostic screenshot: {halted_shot}")
-                    except Exception as se:
-                        log_fn(f"[Screenshot Notice] Could not capture diagnostic screenshot: {se}")
-
-                    log_fn(f"SAFETY GATE ENFORCED: Automated interaction halted for account [{account_id}].")
-                    log_fn("Camera availability will not bypass verification. Manual operator handling required.")
+                    log_fn(f"SAFETY GATE ENFORCED: Identity-verification challenge detected for account [{account_id}].")
                     raise IdentityVerificationChallengeError(
-                        f"Identity-verification challenge detected for account [{account_id}]. Automated interaction halted; manual operator handling required."
+                        f"Identity-verification challenge detected for account [{account_id}]. Manual operator handling required."
                     )
 
                 captcha_frame = x_page.locator('iframe[src*="arkoselabs"], iframe[title*="challenge" i], div:has-text("Authenticate your account")').first
                 if captcha_frame.is_visible(timeout=3000):
-                    log_fn("[Security Check] Arkose Labs Captcha detected. Capturing screenshot...")
+                    log_fn("[Security Check] Arkose Labs Captcha detected. Pausing up to 300s for puzzle resolution...")
                     x_page.screenshot(path=f"captcha_{account_id}.png")
-                    x_page.screenshot(path="captcha_alert.png")
-                    try:
-                        with open("bot_status.json", "w") as sf:
-                            json.dump({"profile": account_id, "username": creds["username"], "status": "Captcha Challenge"}, sf)
-                    except Exception: pass
-                    
-                    try:
-                        from telegram_notifier import send_challenge_alert, send_challenge_resolved
-                        send_challenge_alert("Arkose Captcha Puzzle", creds.get("username", account_id), screenshot_path="captcha_alert.png")
-                    except Exception as te:
-                        log_fn(f"[Telegram Notice] Alert could not be dispatched: {te}")
-                        
-                    log_fn("Pausing up to 300s for puzzle resolution via live screen...")
                     for _ in range(60):
                         time.sleep(5)
                         if not captcha_frame.is_visible():
                             log_fn("Captcha cleared, proceeding!")
-                            try:
-                                from telegram_notifier import send_challenge_resolved
-                                send_challenge_resolved("Arkose Captcha Puzzle", creds.get("username", account_id))
-                            except Exception: pass
-                            if os.path.exists("captcha_alert.png"):
-                                try: os.remove("captcha_alert.png")
-                                except Exception: pass
                             break
-                            
-                # SMS Verification Code Retrieval
-                log_fn(f"Waiting for SMS verification code dispatch to {phone_number}...")
-                try:
-                    sms_code = hero.wait_for_verification_code(hero_page, phone_number, log_fn=log_fn, x_page=x_page)
-                    if sms_code:
-                        break
-                except Exception as ce:
-                    log_fn(f"[Notice] Code delivery timeout on +1 {us_phone_10}: {ce}")
-                    hero.cancel_rental(hero_page, getattr(hero, "current_rental_id", None), log_fn=log_fn)
-                    phone_number = None
-                    time.sleep(2.0)
+
+                # NOW wait for the user to enter the PIN via the callback
+                log_fn(f"[Manual Phone Mode] SMS PIN dispatched to +1 {us_phone_10}. Waiting for PIN entry from UI...")
+                if pin_callback is None:
+                    raise RuntimeError(
+                        "pin_callback must be provided when using manual_phone mode. "
+                        "It should block until the PIN is available and return the PIN string."
+                    )
+                sms_code = pin_callback()
+                if not sms_code or not str(sms_code).strip():
+                    raise Exception("No PIN supplied by pin_callback. Aborting account creation.")
+                sms_code = str(sms_code).strip()
+                log_fn(f"[Manual Phone Mode] PIN received: {sms_code}")
+
+            else:
+                # ── HEROSMS AUTO MODE ──────────────────────────────────────────────
+                for p_try in range(4):
+                    if os.path.exists("batch_creator.stop") or (x_page and x_page.is_closed()):
+                        log_fn("[Notice] Account creation cancelled or browser closed by user. Aborting.")
+                        if phone_number:
+                            hero.cancel_rental(hero_page, getattr(hero, "current_rental_id", None), log_fn=log_fn)
+                        return None
+                    log_fn(f"HeroSMS: Requesting fresh US number (attempt {p_try+1}/4)...")
                     try:
-                        back_btn = x_page.locator('button[aria-label="Back"]:visible, div[aria-label="Back"]:visible, button[data-testid="app-bar-back"]:visible, div[data-testid="app-bar-back"]:visible').first
-                        if back_btn.is_visible(timeout=2000):
-                            log_fn("Navigating back to phone number entry screen for replacement attempt...")
-                            human_click(x_page, back_btn)
-                            time.sleep(2.0)
-                    except Exception: pass
-                    continue
-                    
-            if not sms_code:
+                        phone_number = hero.request_phone_number(hero_page, log_fn=log_fn)
+                    except Exception as ne:
+                        log_fn(f"HeroSMS: Allocation note: {ne}")
+                        time.sleep(3.0)
+                        continue
+
+                    if not phone_number:
+                        continue
+
+                    digits = re.sub(r'\D', '', phone_number)
+                    us_phone_10 = digits[-10:] if len(digits) >= 10 else digits
+                    log_fn(f"Entering target phone: +1 {us_phone_10}...")
+
+                    # Ensure phone input is active and genuine
+                    dialog, phone_input = prepare_phone_input_dialog(x_page, log_fn=log_fn)
+                    if not phone_input.is_visible(timeout=8000):
+                        log_fn("[Warning] Phone input not visible; attempting to restore signup dialog...")
+                        x_page.goto("https://x.com/i/flow/signup", wait_until="domcontentloaded", timeout=75000)
+                        time.sleep(3.0)
+                        dialog, phone_input = prepare_phone_input_dialog(x_page, log_fn=log_fn)
+
+                    if not phone_input.is_visible(timeout=8000):
+                        x_page.screenshot(path=f"missing_phone_{account_id}.png")
+                        log_fn("[Error] Phone input is not visible on page. Canceling rental and trying replacement...")
+                        hero.cancel_rental(hero_page, getattr(hero, "current_rental_id", None), log_fn=log_fn)
+                        phone_number = None
+                        time.sleep(2.0)
+                        continue
+
+                    human_click(x_page, phone_input)
+                    time.sleep(0.2)
+                    phone_input.press("Control+A")
+                    phone_input.press("Backspace")
+                    time.sleep(0.3)
+                    human_type(phone_input, us_phone_10)
+                    time.sleep(random.uniform(0.8, 1.5))
+
+                    # Submit phone via active button on dialog
+                    cont_btn = x_page.locator('button:has-text("Continue"):visible, button:has-text("Next"):visible, button[type="submit"]:visible').last
+                    if cont_btn.is_visible(timeout=3000):
+                        human_click(x_page, cont_btn)
+                    time.sleep(4.0)
+
+                    # Check for rejection or risk flags
+                    err_el = x_page.locator(
+                        'text="Sorry, something is not right", text="Please try using a different method", '
+                        'text="We couldn\'t send you a text message", text="Please enter a valid phone number", '
+                        'text="Unsupported phone number", text="This phone number has already been used", '
+                        'text="Phone number already in use"'
+                    ).first
+                    if err_el.is_visible(timeout=2000):
+                        log_fn(f"[Notice] Phone +1 {us_phone_10} flagged by Twitter. Canceling rental & requesting replacement...")
+                        hero.cancel_rental(hero_page, getattr(hero, "current_rental_id", None), log_fn=log_fn)
+                        phone_number = None
+                        time.sleep(2.0)
+                        continue
+                    else:
+                        log_fn(f"Phone +1 {us_phone_10} accepted by registration system!")
+
+                    # Dismiss confirmation modal (e.g. "We'll text your verification code...")
+                    # Note: must match exact text "OK" so it never mistakenly clicks "Accept all cookies" or "Leave"!
+                    dismiss_leave_signup_if_present(x_page, log_fn=log_fn)
+                    handle_connect_friends_if_present(x_page, log_fn=log_fn)
+                    ok_modal = x_page.locator(
+                        'button[data-testid="confirmationSheetConfirm"]:has-text("OK"):visible, '
+                        'button[data-testid="confirmationSheetConfirm"]:has-text("Ok"):visible, '
+                        'button[data-testid="confirmationSheetConfirm"]:has-text("Verify"):visible, '
+                        'div[role="button"][data-testid="confirmationSheetConfirm"]:has-text("OK"):visible, '
+                        'button:text-is("OK"):visible, '
+                        'button:text-is("Ok"):visible, '
+                        'div[role="button"]:text-is("OK"):visible, '
+                        'button:has-text("Verify"):visible'
+                    ).first
+                    if ok_modal.is_visible(timeout=3000):
+                        log_fn("Confirming phone verification dispatch modal (OK)...")
+                        human_click(x_page, ok_modal)
+                        time.sleep(2.0)
+
+                    # Check for friends prompt if presented around phone submit
+                    handle_connect_friends_if_present(x_page, log_fn=log_fn)
+
+                    # Birthday Step (if prompted before or around verification)
+                    fill_birthday_if_present(x_page, creds, log_fn)
+
+                    # Check for Security Verification (Face Liveness or Captcha)
+                    dialog_text = dialog.inner_text() if dialog.is_visible() else ""
+                    face_btn = x_page.locator('button:has-text("Confirm with Face"), div[role="button"]:has-text("Confirm with Face")').first
+                    if "Confirm with Face" in dialog_text or "Confirm you're a human" in dialog_text or face_btn.is_visible():
+                        log_fn("[Security Notice] Twitter Prelude Biometric / Face verification challenge detected ('Confirm you\'re a human').")
+                        x_page.screenshot(path=f"captcha_{account_id}.png")
+                        x_page.screenshot(path="captcha_alert.png")
+                        try:
+                            with open("bot_status.json", "w") as sf:
+                                json.dump({"profile": account_id, "username": creds["username"], "status": "Biometric / Face Challenge (Manual Operator Required)"}, sf)
+                        except Exception: pass
+
+                        try:
+                            from telegram_notifier import send_challenge_alert
+                            send_challenge_alert("Biometric / Face Verification (Manual Required)", creds.get("username", account_id), screenshot_path="captcha_alert.png")
+                        except Exception as te:
+                            log_fn(f"[Telegram Notice] Alert could not be dispatched: {te}")
+
+                        halted_shot = f"face_challenge_{account_id}_manual.png"
+                        try:
+                            x_page.screenshot(path=halted_shot)
+                            log_fn(f"Preserved diagnostic screenshot: {halted_shot}")
+                        except Exception as se:
+                            log_fn(f"[Screenshot Notice] Could not capture diagnostic screenshot: {se}")
+
+                        log_fn(f"SAFETY GATE ENFORCED: Automated interaction halted for account [{account_id}].")
+                        log_fn("Camera availability will not bypass verification. Manual operator handling required.")
+                        raise IdentityVerificationChallengeError(
+                            f"Identity-verification challenge detected for account [{account_id}]. Automated interaction halted; manual operator handling required."
+                        )
+
+                    captcha_frame = x_page.locator('iframe[src*="arkoselabs"], iframe[title*="challenge" i], div:has-text("Authenticate your account")').first
+                    if captcha_frame.is_visible(timeout=3000):
+                        log_fn("[Security Check] Arkose Labs Captcha detected. Capturing screenshot...")
+                        x_page.screenshot(path=f"captcha_{account_id}.png")
+                        x_page.screenshot(path="captcha_alert.png")
+                        try:
+                            with open("bot_status.json", "w") as sf:
+                                json.dump({"profile": account_id, "username": creds["username"], "status": "Captcha Challenge"}, sf)
+                        except Exception: pass
+
+                        try:
+                            from telegram_notifier import send_challenge_alert, send_challenge_resolved
+                            send_challenge_alert("Arkose Captcha Puzzle", creds.get("username", account_id), screenshot_path="captcha_alert.png")
+                        except Exception as te:
+                            log_fn(f"[Telegram Notice] Alert could not be dispatched: {te}")
+
+                        log_fn("Pausing up to 300s for puzzle resolution via live screen...")
+                        for _ in range(60):
+                            time.sleep(5)
+                            if not captcha_frame.is_visible():
+                                log_fn("Captcha cleared, proceeding!")
+                                try:
+                                    from telegram_notifier import send_challenge_resolved
+                                    send_challenge_resolved("Arkose Captcha Puzzle", creds.get("username", account_id))
+                                except Exception: pass
+                                if os.path.exists("captcha_alert.png"):
+                                    try: os.remove("captcha_alert.png")
+                                    except Exception: pass
+                                break
+
+                    # SMS Verification Code Retrieval
+                    log_fn(f"Waiting for SMS verification code dispatch to {phone_number}...")
+                    try:
+                        sms_code = hero.wait_for_verification_code(hero_page, phone_number, log_fn=log_fn, x_page=x_page)
+                        if sms_code:
+                            break
+                    except Exception as ce:
+                        log_fn(f"[Notice] Code delivery timeout on +1 {us_phone_10}: {ce}")
+                        hero.cancel_rental(hero_page, getattr(hero, "current_rental_id", None), log_fn=log_fn)
+                        phone_number = None
+                        time.sleep(2.0)
+                        try:
+                            back_btn = x_page.locator('button[aria-label="Back"]:visible, div[aria-label="Back"]:visible, button[data-testid="app-bar-back"]:visible, div[data-testid="app-bar-back"]:visible').first
+                            if back_btn.is_visible(timeout=2000):
+                                log_fn("Navigating back to phone number entry screen for replacement attempt...")
+                                human_click(x_page, back_btn)
+                                time.sleep(2.0)
+                        except Exception: pass
+                        continue
+
+                if not sms_code:
+                    raise Exception("Failed to acquire SMS verification code after multiple attempts.")
                 raise Exception("Failed to acquire SMS verification code after multiple attempts.")
             
             code_input = x_page.locator('input.jf-code-input-field, input[name="code"], input[autocomplete="one-time-code"], input[placeholder*="code" i], input[data-testid="ocfEnterTextTextInput"]').first
@@ -2005,7 +2126,8 @@ def create_twitter_account(custom_id=None, custom_name=None, custom_username=Non
             try:
                 from account_login import terminate_chrome_processes
                 terminate_chrome_processes(user_data_dir=user_data_dir, log_fn=log_fn)
-                terminate_chrome_processes(user_data_dir="./user_data/herosms_session", log_fn=log_fn)
+                if not manual_phone:
+                    terminate_chrome_processes(user_data_dir="./user_data/herosms_session", log_fn=log_fn)
                 import browser_manager
                 browser_manager.cleanup_profile_locks(user_data_dir)
             except Exception:
