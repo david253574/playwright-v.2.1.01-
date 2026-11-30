@@ -7152,6 +7152,8 @@ if page == "Account Creator":
         st.subheader("Discord Unify-X Automated Account Creator")
         st.write("Provision X accounts automatically using disposable Outlook mailboxes and verification codes provided by the Unify - X Discord bot, with intelligent multi-browser rotation and per-browser cooldown.")
 
+        if "discord_ui_version" not in st.session_state:
+            st.session_state.discord_ui_version = 0
         if "discord_creator_acc_id" not in st.session_state:
             st.session_state.discord_creator_acc_id = account_creator.get_next_account_id()
         if "discord_creator_blueprint" not in st.session_state:
@@ -7168,26 +7170,26 @@ if page == "Account Creator":
                 "Profile ID",
                 value=target_acc_id_val,
                 help="Identifier used in profiles.json and user_data directory.",
-                key="input_discord_acc_id"
+                key=f"input_discord_acc_id_{st.session_state.discord_ui_version}"
             )
 
             c_dn1, c_dn2 = st.columns(2)
             target_discord_name = c_dn1.text_input(
                 "Full Name",
                 value=dbp.get("name", "Jessica Miller"),
-                key="discord_creator_name_input"
+                key=f"discord_creator_name_input_{st.session_state.discord_ui_version}"
             )
             target_discord_user = c_dn2.text_input(
                 "Desired Handle / Username",
                 value=dbp.get("username", "jessica_m102"),
-                key="discord_creator_user_input"
+                key=f"discord_creator_user_input_{st.session_state.discord_ui_version}"
             )
 
             target_discord_pwd = st.text_input(
                 "Password",
                 value="07058478793David=.",
                 type="password",
-                key="discord_creator_pwd_input"
+                key=f"discord_creator_pwd_input_{st.session_state.discord_ui_version}"
             )
 
             default_dbio = dbp.get("bio", "")
@@ -7202,7 +7204,7 @@ if page == "Account Creator":
                 value=default_dbio,
                 height=75,
                 help="Bio that will be populated on X during onboarding or profile update.",
-                key="discord_creator_bio_input"
+                key=f"discord_creator_bio_input_{st.session_state.discord_ui_version}"
             )
 
             col_dbtn1, col_dbtn2 = st.columns([0.4, 0.6])
@@ -7210,10 +7212,7 @@ if page == "Account Creator":
                 new_bp = account_creator.generate_random_profile()
                 st.session_state.discord_creator_blueprint = new_bp
                 st.session_state.discord_creator_acc_id = account_creator.get_next_account_id()
-                st.session_state.discord_creator_name_input = new_bp["name"]
-                st.session_state.discord_creator_user_input = new_bp["username"]
-                st.session_state.discord_creator_bio_input = new_bp.get("bio", "")
-                st.session_state.input_discord_acc_id = st.session_state.discord_creator_acc_id
+                st.session_state.discord_ui_version += 1
                 st.rerun()
 
             use_df_vault = st.checkbox(
@@ -7384,10 +7383,7 @@ if page == "Account Creator":
                     new_bp = account_creator.generate_random_profile()
                     st.session_state.discord_creator_blueprint = new_bp
                     st.session_state.discord_creator_acc_id = account_creator.get_next_account_id()
-                    st.session_state.discord_creator_name_input = new_bp["name"]
-                    st.session_state.discord_creator_user_input = new_bp["username"]
-                    st.session_state.discord_creator_bio_input = new_bp.get("bio", "")
-                    st.session_state.input_discord_acc_id = st.session_state.discord_creator_acc_id
+                    st.session_state.discord_ui_version += 1
                     st.rerun()
 
             elif d_sess.status == "failed":
