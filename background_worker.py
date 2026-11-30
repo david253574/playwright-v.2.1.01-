@@ -514,13 +514,17 @@ def process_profile(profile, user_tweet_text, uploaded_media_path=None, selected
                         time.sleep(random.uniform(3.0, 5.0))
             except Exception as e:
                 log(f"Error checking captcha: {e}")
-            # Check for "Welcome to Communities" modal overlay and dismiss it
+            # Check for 18+ sensitive content interstitials, rules, and welcome overlays
             try:
-                welcome_btn = page.get_by_role("button", name="Check it out", exact=False)
-                if welcome_btn.count() > 0 and welcome_btn.first.is_visible():
-                    welcome_btn.first.click()
-                    time.sleep(1)
-            except: pass
+                for dismiss_text in [
+                    "View", "Show content", "Show", "Continue", "Proceed", "I understand", "Agree",
+                    "Agree and join", "Accept", "Check it out", "Got it", "Yes", "Join community"
+                ]:
+                    d_btn = page.get_by_role("button", name=dismiss_text, exact=False).first
+                    if d_btn.count() > 0 and d_btn.is_visible(timeout=400):
+                        d_btn.click(force=True)
+                        time.sleep(0.8)
+            except Exception: pass
 
             # 1. Automatically join the community if not a member!
             try:
@@ -591,35 +595,69 @@ def process_profile(profile, user_tweet_text, uploaded_media_path=None, selected
             log(f"[{profile['id']}] Identified community as: {community_name}")
             
             log(f"[{profile['id']}] Triggering compose modal...")
-            # Check if any popup / confirmation dialog / rules banner is blocking and dismiss it
+            # Check if any popup / confirmation dialog / 18+ rules banner is blocking and dismiss it
             try:
-                for dismiss_text in ["Agree and join", "Accept", "Check it out", "Got it", "I understand", "Yes"]:
+                for dismiss_text in [
+                    "View", "Show content", "Show", "Continue", "Proceed", "I understand", "Agree",
+                    "Agree and join", "Accept", "Check it out", "Got it", "Yes", "Join community"
+                ]:
                     d_btn = page.get_by_role("button", name=dismiss_text, exact=False).first
-                    if d_btn.is_visible(timeout=500):
+                    if d_btn.count() > 0 and d_btn.is_visible(timeout=400):
                         d_btn.click(force=True)
-                        time.sleep(1.0)
+                        time.sleep(0.8)
             except Exception: pass
 
+            compose_btn_selectors = [
+                'a[data-testid="SideNav_NewTweet_Button"]',
+                'button[data-testid="SideNav_NewTweet_Button"]',
+                'a[href="/compose/post"]',
+                'div[data-testid="SideNav_NewTweet_Button"]',
+                'a[data-testid="FloatingActionButton"]',
+                'div[data-testid="FloatingActionButton"]',
+                'a[aria-label="Post"]',
+                'button[aria-label="Post"]',
+                'a[aria-label*="Post" i]',
+                'button[aria-label*="Post" i]',
+                'div[role="button"][aria-label*="Post" i]'
+            ]
+
             for trigger_attempt in range(3):
-                # If tweet editor is already open, stop triggering
-                if page.locator('div[data-testid="tweetTextarea_0"]').first.is_visible(timeout=1000):
-                    break
-
-                # 1. First try pressing 'n' hotkey - bypasses mouse pointer mask actionability lock
-                page.keyboard.press('n')
-                time.sleep(1.5)
-                if page.locator('div[data-testid="tweetTextarea_0"]').first.is_visible(timeout=1000):
-                    break
-
-                # 2. Try clicking the sidebar button with force=True and short timeout
+                # If tweet editor is already open and visible, stop triggering
                 try:
-                    new_btn = page.locator('a[data-testid="SideNav_NewTweet_Button"], button[data-testid="SideNav_NewTweet_Button"]').first
-                    if new_btn.is_visible(timeout=1500):
-                        new_btn.click(force=True, timeout=3000)
-                        time.sleep(2.0)
+                    if page.locator('div[data-testid="tweetTextarea_0"], div[role="textbox"][contenteditable="true"]').first.is_visible(timeout=800):
+                        break
                 except Exception: pass
 
-                if page.locator('div[data-testid="tweetTextarea_0"]').first.is_visible(timeout=1000):
+                # 1. If on community page, try clicking the inline composer placeholder to expand it
+                try:
+                    ph = page.locator('div[data-testid="tweetTextarea_0_placeholder"], div:has-text("Create a post"), div:has-text("What is happening?!")').first
+                    if ph.count() > 0 and ph.is_visible(timeout=800):
+                        ph.click(force=True)
+                        time.sleep(1.0)
+                        if page.locator('div[data-testid="tweetTextarea_0"], div[role="textbox"][contenteditable="true"]').first.is_visible(timeout=1000):
+                            break
+                except Exception: pass
+
+                # 2. Try clicking sidebar / floating compose button
+                for sel in compose_btn_selectors:
+                    try:
+                        c_btn = page.locator(sel).first
+                        if c_btn.count() > 0 and c_btn.is_visible(timeout=500):
+                            c_btn.click(force=True, timeout=2500)
+                            time.sleep(1.5)
+                            break
+                    except Exception: pass
+
+                if page.locator('div[data-testid="tweetTextarea_0"], div[role="dialog"]').first.is_visible(timeout=1000):
+                    break
+
+                # 3. Press hotkey 'n'
+                try:
+                    page.keyboard.press('n')
+                    time.sleep(1.5)
+                except Exception: pass
+
+                if page.locator('div[data-testid="tweetTextarea_0"], div[role="dialog"]').first.is_visible(timeout=1000):
                     break
             
             # FORCE the audience to be the community if it defaulted to Everyone
@@ -647,10 +685,24 @@ def process_profile(profile, user_tweet_text, uploaded_media_path=None, selected
                             in_dlg = True
                     except Exception: pass
 
-                    # If not in a dialog, check if we are directly on the community page using its native inline composer
+                    # If not in a dialog, check if an inline composer is ACTUALLY visible and usable
                     if not in_dlg:
                         is_comm_page = ("/communities/" in page.url and "/suggested" not in page.url) or (selected_group_url and selected_group_url in page.url and "/suggested" not in selected_group_url)
-                        has_inline = page.locator('button[data-testid="tweetButtonInline"]').count() > 0 or (page.locator('div[data-testid="tweetTextarea_0"]').first.is_visible() and page.locator('div[role="dialog"]').count() == 0)
+                        has_inline = False
+                        try:
+                            inline_ed = page.locator('div[data-testid="tweetTextarea_0"], div[role="textbox"][contenteditable="true"]').first
+                            if inline_ed.count() > 0 and inline_ed.is_visible(timeout=800) and page.locator('div[role="dialog"]').count() == 0:
+                                has_inline = True
+                            elif is_comm_page:
+                                ph = page.locator('div[data-testid="tweetTextarea_0_placeholder"], div:has-text("Create a post"), div:has-text("What is happening?!")').first
+                                if ph.count() > 0 and ph.is_visible(timeout=800):
+                                    ph.click(force=True)
+                                    time.sleep(1.0)
+                                    if inline_ed.count() > 0 and inline_ed.is_visible(timeout=1500):
+                                        has_inline = True
+                        except Exception:
+                            has_inline = False
+
                         if is_comm_page and has_inline:
                             log(f"[{profile['id']}] Composing directly via community feed inline composer for '{community_name}'. Audience is intrinsically bound to community.")
                             audience_set_successfully = True
@@ -774,14 +826,19 @@ def process_profile(profile, user_tweet_text, uploaded_media_path=None, selected
                         except Exception: pass
 
                         if page.locator('div[data-testid="tweetTextarea_0"]').count() == 0 or page.locator('div[role="dialog"]').count() == 0:
-                            page.keyboard.press('n')
-                            time.sleep(1.5)
-                            if page.locator('div[data-testid="tweetTextarea_0"]').count() == 0 or page.locator('div[role="dialog"]').count() == 0:
-                                new_btn = page.locator('a[data-testid="SideNav_NewTweet_Button"], button[data-testid="SideNav_NewTweet_Button"], a[href="/compose/post"]').first
-                                if new_btn.is_visible(timeout=2000):
-                                    try: new_btn.click(force=True, timeout=3000)
-                                    except Exception: pass
-                                    time.sleep(2.0)
+                            compose_opened = False
+                            for sel in compose_btn_selectors:
+                                try:
+                                    c_btn = page.locator(sel).first
+                                    if c_btn.count() > 0 and c_btn.is_visible(timeout=500):
+                                        c_btn.click(force=True, timeout=2500)
+                                        time.sleep(1.5)
+                                        compose_opened = True
+                                        break
+                                except Exception: pass
+                            if not compose_opened:
+                                page.keyboard.press('n')
+                                time.sleep(1.5)
                         else:
                             time.sleep(2.0)
 
@@ -833,6 +890,38 @@ def process_profile(profile, user_tweet_text, uploaded_media_path=None, selected
             ]
             combined_editor = ", ".join(editor_selectors)
             try:
+                # If editor is not visible yet, actively attempt to reveal it before waiting
+                ed_check = page.locator(combined_editor).first
+                if ed_check.count() == 0 or not ed_check.is_visible(timeout=1500):
+                    log(f"[{profile['id']}] Editor not immediately visible, actively activating composer...")
+                    # 1. Try inline placeholder trigger
+                    try:
+                        ph = page.locator('div[data-testid="tweetTextarea_0_placeholder"], div:has-text("Create a post"), div:has-text("What is happening?!")').first
+                        if ph.count() > 0 and ph.is_visible(timeout=800):
+                            ph.click(force=True)
+                            time.sleep(1.2)
+                    except Exception: pass
+                    
+                    # 2. Try compose buttons
+                    ed_check = page.locator(combined_editor).first
+                    if ed_check.count() == 0 or not ed_check.is_visible(timeout=1000):
+                        for sel in compose_btn_selectors:
+                            try:
+                                c_btn = page.locator(sel).first
+                                if c_btn.count() > 0 and c_btn.is_visible(timeout=500):
+                                    c_btn.click(force=True, timeout=2500)
+                                    time.sleep(1.5)
+                                    break
+                            except Exception: pass
+
+                    # 3. Try hotkey 'n'
+                    ed_check = page.locator(combined_editor).first
+                    if ed_check.count() == 0 or not ed_check.is_visible(timeout=1000):
+                        try:
+                            page.keyboard.press('n')
+                            time.sleep(1.5)
+                        except Exception: pass
+
                 page.wait_for_selector(combined_editor, state="visible", timeout=15000)
                 
                 # Check whether we are composing in an overlay dialog or the inline feed composer
