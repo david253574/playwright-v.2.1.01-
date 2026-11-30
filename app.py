@@ -6998,10 +6998,11 @@ if page == "Account Creator":
                 time.sleep(4)
                 st.rerun()
 
-    st.header(":material/person_add: Account Onboarding & Provisioning")
+    st.header("Account Onboarding & Provisioning")
     st.write("Provision new accounts via automated SMS rental, email aliases with interactive verification, or directly authenticate existing accounts using credentials and 2FA Authenticator codes.")
     
-    tab_cred, tab_auto, tab_direct_email, tab_email, tab_multimaster, tab_batch = st.tabs([
+    tab_discord, tab_cred, tab_auto, tab_direct_email, tab_email, tab_multimaster, tab_batch = st.tabs([
+        "Discord Unify-X Outlook Creator",
         ":material/key: Direct Credential Login (Username / 2FA TOTP)",
         ":material/smart_toy: Auto-Create via HeroSMS",
         ":material/mark_email_unread: Direct Email Creator (Manual Code Entry)",
@@ -7009,6 +7010,257 @@ if page == "Account Creator":
         ":material/upload_file: Multi-Master Alias Queue (.txt)",
         ":material/timer: Paced Batch Creator (Hourly Automation)"
     ])
+
+    with tab_discord:
+        st.subheader("Discord Unify-X Automated Account Creator")
+        st.write("Provision X accounts automatically using disposable Outlook mailboxes and verification codes provided by the Unify - X Discord bot, with intelligent multi-browser rotation and per-browser cooldown.")
+
+        if "discord_creator_acc_id" not in st.session_state:
+            st.session_state.discord_creator_acc_id = account_creator.get_next_account_id()
+        if "discord_creator_blueprint" not in st.session_state:
+            st.session_state.discord_creator_blueprint = account_creator.generate_random_profile()
+
+        dbp = st.session_state.get("discord_creator_blueprint") or account_creator.generate_random_profile()
+        target_acc_id_val = st.session_state.get("discord_creator_acc_id") or account_creator.get_next_account_id()
+
+        col_d1, col_d2 = st.columns([0.52, 0.48])
+
+        with col_d1:
+            st.subheader("Profile Blueprint Settings")
+            target_discord_id = st.text_input(
+                "Profile ID",
+                value=target_acc_id_val,
+                help="Identifier used in profiles.json and user_data directory.",
+                key="input_discord_acc_id"
+            )
+
+            c_dn1, c_dn2 = st.columns(2)
+            target_discord_name = c_dn1.text_input(
+                "Full Name",
+                value=dbp.get("name", "Jessica Miller"),
+                key="discord_creator_name_input"
+            )
+            target_discord_user = c_dn2.text_input(
+                "Desired Handle / Username",
+                value=dbp.get("username", "jessica_m102"),
+                key="discord_creator_user_input"
+            )
+
+            target_discord_pwd = st.text_input(
+                "Password",
+                value="07058478793David=.",
+                type="password",
+                key="discord_creator_pwd_input"
+            )
+
+            default_dbio = dbp.get("bio", "")
+            if not default_dbio:
+                try:
+                    import female_profile_vault
+                    default_dbio = female_profile_vault.get_random_female_bio()
+                except Exception:
+                    default_dbio = "Living life with positive vibes | DM open"
+            target_discord_bio = st.text_area(
+                "Profile Bio",
+                value=default_dbio,
+                height=75,
+                help="Bio that will be populated on X during onboarding or profile update.",
+                key="discord_creator_bio_input"
+            )
+
+            col_dbtn1, col_dbtn2 = st.columns([0.4, 0.6])
+            if col_dbtn1.button("Randomize Credentials", key="btn_rand_discord", use_container_width=True):
+                new_bp = account_creator.generate_random_profile()
+                st.session_state.discord_creator_blueprint = new_bp
+                st.session_state.discord_creator_acc_id = account_creator.get_next_account_id()
+                st.session_state.discord_creator_name_input = new_bp["name"]
+                st.session_state.discord_creator_user_input = new_bp["username"]
+                st.session_state.discord_creator_bio_input = new_bp.get("bio", "")
+                st.session_state.input_discord_acc_id = st.session_state.discord_creator_acc_id
+                st.rerun()
+
+            use_df_vault = st.checkbox(
+                "Auto-pick Name and Bio from Female Vault",
+                value=True,
+                help="Picks from curated female names and aesthetic bios.",
+                key="discord_creator_vault_cb"
+            )
+            attach_dweb = st.checkbox(
+                "Attach Website Link",
+                value=True,
+                help="Adds promotional link to profile website field.",
+                key="discord_creator_attach_web_cb"
+            )
+            promo_durl = st.text_input(
+                "Website URL",
+                value=dbp.get("website", "https://getmysocial.com/uwuscrettt"),
+                disabled=not attach_dweb,
+                help="Website link attached to profile.",
+                key="discord_creator_website_url_input"
+            )
+
+        with col_d2:
+            st.subheader("Browser Engine & Cooldown Rotation")
+            import browser_cooldown_manager
+
+            browser_mode_options = [
+                "Auto-Rotate (Pick Longest-Rested Engine)",
+                "Google Chrome (Desktop)",
+                "Mozilla Firefox (Gecko Desktop)",
+                "WebKit / Safari (Desktop)",
+                "Google Chrome Mobile (Pixel 7 / Android)",
+                "Safari Mobile (iPhone 15 Pro Max)"
+            ]
+            engine_choice = st.selectbox(
+                "Browser Engine Selection",
+                options=browser_mode_options,
+                index=0,
+                key="discord_browser_engine_choice"
+            )
+            
+            engine_map = {
+                "Auto-Rotate (Pick Longest-Rested Engine)": "auto",
+                "Google Chrome (Desktop)": "chrome",
+                "Mozilla Firefox (Gecko Desktop)": "firefox",
+                "WebKit / Safari (Desktop)": "webkit",
+                "Google Chrome Mobile (Pixel 7 / Android)": "chrome_mobile",
+                "Safari Mobile (iPhone 15 Pro Max)": "safari_mobile"
+            }
+            selected_engine_key = engine_map.get(engine_choice, "auto")
+
+            cooldown_val = st.number_input(
+                "Cooldown per Browser (Minutes)",
+                min_value=1,
+                max_value=120,
+                value=15,
+                step=1,
+                help="Duration each browser engine must rest after an account creation before being reused.",
+                key="discord_cooldown_mins_input"
+            )
+
+            st.markdown("**Live Browser Cooldown Status:**")
+            engine_statuses = browser_cooldown_manager.get_all_engine_statuses(cooldown_minutes=int(cooldown_val))
+            table_data = []
+            for s in engine_statuses:
+                table_data.append({
+                    "Browser Engine": s["engine_name"],
+                    "Status": "Ready" if s["is_ready"] else "In Cooldown",
+                    "Cooldown Remaining": s["cooldown_str"],
+                    "Last Used": s["last_used_str"],
+                    "Creations": s["total_creations"]
+                })
+            st.dataframe(table_data, use_container_width=True, hide_index=True)
+
+            next_eng, is_ready, rem_s, rot_msg = browser_cooldown_manager.get_next_available_engine(
+                preferred=selected_engine_key,
+                cooldown_minutes=int(cooldown_val)
+            )
+            if is_ready:
+                st.success(f"Selected: {browser_cooldown_manager.SUPPORTED_ENGINES.get(next_eng, next_eng)} is ready to create now.")
+            else:
+                st.warning(f"Cooldown active: {rot_msg}")
+
+        start_discord_reg = st.button(
+            "Start Account Creation",
+            type="primary",
+            key="btn_start_discord_reg",
+            use_container_width=True
+        )
+
+        st.divider()
+
+        if "discord_reg_session" not in st.session_state:
+            st.session_state.discord_reg_session = None
+
+        if start_discord_reg:
+            import importlib
+            import browser_manager
+            importlib.reload(browser_manager)
+            import account_creator_email
+            importlib.reload(account_creator_email)
+            session = account_creator_email.EmailRegistrationSession(
+                account_id=target_discord_id,
+                base_email="discord_unify@outlook.com",
+                strategy="discord",
+                custom_name=target_discord_name,
+                custom_username=target_discord_user,
+                custom_password=target_discord_pwd,
+                custom_bio=target_discord_bio,
+                custom_website=promo_durl if attach_dweb else "",
+                auto_vault=use_df_vault,
+                use_herosms_fallback=False,
+                use_cdp=(selected_engine_key in ["chrome", "auto"]),
+                browser_engine=selected_engine_key,
+                cooldown_minutes=int(cooldown_val),
+                auto_rotate_browser=(selected_engine_key == "auto"),
+                incognito=True,
+                log_fn=lambda msg: print(f"[{time.strftime('%H:%M:%S')}] {msg}")
+            )
+            session.start_background()
+            st.session_state.discord_reg_session = session
+            st.rerun()
+
+        d_sess = st.session_state.discord_reg_session
+        if d_sess is not None:
+            st.subheader("Execution Live Stream")
+            status_state = "complete" if d_sess.status == "success" else ("error" if d_sess.status == "failed" else "running")
+            status_box = st.status(f"Status: [{d_sess.status.upper()}] - {d_sess.status_detail}", expanded=True, state=status_state)
+
+            with status_box:
+                recent_logs = getattr(d_sess, "logs", [])[-15:]
+                if recent_logs:
+                    st.code("\n".join(recent_logs), language="text")
+
+            if d_sess.status == "awaiting_code":
+                st.info(f"Awaiting verification code dispatched to {d_sess.alias_email}. The bot is actively querying the Discord Unify - X channel and clicking Check now...")
+                
+                code_col1, code_col2, code_col3 = st.columns([0.5, 0.3, 0.2])
+                manual_code_input = code_col1.text_input("6-Digit Code (Optional Manual Fallback)", key="input_discord_manual_code", placeholder="e.g. 750623", max_chars=10)
+                if code_col2.button("Submit Code", type="primary", key="btn_submit_discord_code", use_container_width=True):
+                    if manual_code_input.strip():
+                        d_sess.provide_verification_code(manual_code_input.strip())
+                        st.rerun()
+                if code_col3.button("Cancel", key="btn_cancel_discord_sess", use_container_width=True):
+                    d_sess.cancel()
+                    st.session_state.discord_reg_session = None
+                    st.rerun()
+
+                time.sleep(2)
+                if d_sess.status != "awaiting_code":
+                    st.rerun()
+
+            elif d_sess.status in ["running", "completing"]:
+                st.info(f"Bot working: {d_sess.status_detail}")
+                time.sleep(2)
+                st.rerun()
+
+            elif d_sess.status == "success":
+                st.success(f"Success: Account [{d_sess.account_id}] (@{d_sess.result_profile.get('username')}) created and registered successfully.")
+                r1, r2, r3, r4 = st.columns(4)
+                r1.metric("Profile ID", d_sess.result_profile.get("id"))
+                r2.metric("Handle", f"@{d_sess.result_profile.get('username')}")
+                r3.metric("Outlook Email", d_sess.result_profile.get("email"))
+                r4.metric("Session Token", "Captured" if d_sess.result_profile.get("auth_token") else "Pending")
+
+                if st.button("Create Another Account", key="btn_reset_discord_sess"):
+                    st.session_state.discord_reg_session = None
+                    new_bp = account_creator.generate_random_profile()
+                    st.session_state.discord_creator_blueprint = new_bp
+                    st.session_state.discord_creator_acc_id = account_creator.get_next_account_id()
+                    st.session_state.discord_creator_name_input = new_bp["name"]
+                    st.session_state.discord_creator_user_input = new_bp["username"]
+                    st.session_state.discord_creator_bio_input = new_bp.get("bio", "")
+                    st.session_state.input_discord_acc_id = st.session_state.discord_creator_acc_id
+                    st.rerun()
+
+            elif d_sess.status == "failed":
+                st.error(f"Registration failed: {d_sess.error_message}")
+                if st.button("Dismiss and Retry", key="btn_clear_discord_failed_sess"):
+                    st.session_state.discord_reg_session = None
+                    st.rerun()
+
+            if getattr(d_sess, "last_screenshot", None) and os.path.exists(d_sess.last_screenshot):
+                st.image(d_sess.last_screenshot, caption=f"Live Browser Screen ({d_sess.status})", use_container_width=True)
     
     with tab_cred:
         login_mode = st.radio(

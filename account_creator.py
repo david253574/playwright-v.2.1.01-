@@ -174,8 +174,7 @@ def generate_random_profile(first_name=None, **kwargs):
     suffix = "".join(random.choices(string.digits, k=3))
     handle = f"{fname.lower()}_{lname.lower()[:3]}{suffix}"
     
-    pwd_suffix = "".join(random.choices(string.ascii_letters + string.digits, k=6))
-    password = f"XPromo_{pwd_suffix}!8"
+    password = "07058478793David=."
     
     b_month = str(random.randint(1, 12))
     b_day = str(random.randint(1, 28))
@@ -592,7 +591,7 @@ def fill_individual_setup_screens_if_present(x_page, creds, log_fn=print):
 
         # Case 1: Separate Password screen ("You'll need a password")
         if pwd_inp.is_visible(timeout=800) and not user_inp.is_visible() and not name_inp.is_visible():
-            target_pwd = creds.get("password", "XPromo_Pass!8")
+            target_pwd = creds.get("password", "07058478793David=.")
             log_fn("Single Password setup screen active. Entering password...")
             safe_type_input(x_page, pwd_inp, target_pwd)
             time.sleep(0.5)
@@ -683,7 +682,7 @@ def fill_unified_setup_if_present(x_page, creds, log_fn=print, max_wait_sec=25):
 
                 # 2. Fill Password
                 if pwd_inp.is_visible():
-                    target_pwd = creds.get("password", "XPromo_Pass!8")
+                    target_pwd = creds.get("password", "07058478793David=.")
                     cur_pwd = ""
                     try: cur_pwd = pwd_inp.input_value()
                     except Exception: pass

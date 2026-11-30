@@ -342,10 +342,12 @@ class EmailRegistrationSession:
     def __init__(self, account_id=None, base_email="davidosili93@gmail.com", strategy="dot",
                  custom_name=None, custom_username=None, custom_password=None,
                  custom_bio=None, custom_website="https://getmysocial.com/uwuscrettt",
-                 custom_avatar=None, browser_engine="chrome", incognito=True,
+                 custom_avatar=None, browser_engine="auto", incognito=True,
                  auto_vault=True, use_herosms_fallback=False, use_cdp=True, log_fn=print, **kwargs):
         self.account_id = account_id or get_next_account_id()
         self.strategy = strategy
+        self.cooldown_minutes = kwargs.get("cooldown_minutes", 15)
+        self.auto_rotate_browser = kwargs.get("auto_rotate_browser", True) or (browser_engine in ["auto", "rotate", "auto_rotate"])
         direct_input = kwargs.get("direct_email") or kwargs.get("email")
         if direct_input:
             self.base_email = direct_input.strip()
@@ -373,17 +375,28 @@ class EmailRegistrationSession:
         self.creds = generate_random_profile(
             first_name="Amy" if (custom_name and "amy" in custom_name.lower()) else None
         )
-        if custom_name: self.creds["name"] = custom_name
+        is_placeholder_name = (custom_name or "").strip().lower() in ["jessica miller", "jessica"]
+        is_placeholder_user = (custom_username or "").strip().lower() in ["jessica_m102", "user123"]
+
+        if custom_name and not (auto_vault and is_placeholder_name):
+            self.creds["name"] = custom_name.strip()
         elif auto_vault and female_profile_vault:
             self.creds["name"] = female_profile_vault.get_random_female_name()
             
-        if custom_username: self.creds["username"] = custom_username
+        if custom_username and not (auto_vault and is_placeholder_user):
+            self.creds["username"] = custom_username.strip()
+        else:
+            name_parts = self.creds["name"].split()
+            f = name_parts[0].lower()
+            l = name_parts[-1].lower()[:3] if len(name_parts) > 1 else "x"
+            suffix = "".join(random.choices(string.digits, k=3))
+            self.creds["username"] = f"{f}_{l}{suffix}"
         
-        DEFAULT_DIRECT_PWD = "07058478793David=."
+        DEFAULT_PWD = "07058478793David=."
         if custom_password:
-            self.creds["password"] = custom_password
-        elif self.strategy == "direct":
-            self.creds["password"] = DEFAULT_DIRECT_PWD
+            self.creds["password"] = custom_password.strip()
+        else:
+            self.creds["password"] = DEFAULT_PWD
         
         self.bio = custom_bio
         if not self.bio and auto_vault and female_profile_vault:
@@ -678,6 +691,26 @@ class EmailRegistrationSession:
             self.log(f"Target Alias: {self.alias_email} (Base: {self.base_email})")
         self.log(f"Profile Blueprint: Name='{self.creds['name']}', Handle='@{self.creds['username']}'")
         
+        # 0. Resolve browser engine with rotation & cooldown check
+        import browser_cooldown_manager
+        chosen_eng = (self.browser_engine or "auto").lower().strip()
+        if chosen_eng in ["auto", "rotate", "auto_rotate"] or getattr(self, "auto_rotate_browser", False):
+            best_eng, is_ready, rem_sec, rot_msg = browser_cooldown_manager.get_next_available_engine(
+                preferred="auto",
+                cooldown_minutes=getattr(self, "cooldown_minutes", 15)
+            )
+            self.log(f"[Browser Rotation] {rot_msg}")
+            if not is_ready:
+                self.log(f"[Browser Rotation Notice] All engines currently cooling down. Selected engine '{best_eng}' has {rem_sec}s remaining.")
+            self.browser_engine = best_eng
+        else:
+            stat = browser_cooldown_manager.get_engine_status(chosen_eng, cooldown_minutes=getattr(self, "cooldown_minutes", 15))
+            if not stat["is_ready"]:
+                self.log(f"[Browser Cooldown Notice] Engine '{chosen_eng}' is currently in cooldown ({stat['cooldown_str']}).")
+
+        # Record browser engine used for cooldown tracking
+        browser_cooldown_manager.record_engine_used(self.browser_engine, self.account_id)
+
         import importlib
         import browser_manager
         importlib.reload(browser_manager)
@@ -1686,6 +1719,11 @@ class EmailRegistrationSession:
                         if switcher.is_visible(timeout=1500):
                             confirmed_user = switcher.inner_text().replace('\n', ' ')
                             self.log(f"Verified authenticated profile on screen: {confirmed_user}")
+                            m_handle = re.search(r'@([a-zA-Z0-9_]+)', confirmed_user)
+                            if m_handle:
+                                real_handle = m_handle.group(1).strip()
+                                self.log(f"Extracted confirmed Twitter handle from session: @{real_handle}")
+                                self.creds["username"] = real_handle
                             break
                     except Exception:
                         pass
