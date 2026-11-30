@@ -25,6 +25,7 @@ community_buttons.txt
 
 # Local State & Cache
 bot_status.json
+browser_cooldowns.json
 communities_cache.json
 community_cycle_history.json
 daily_post_history.json
