@@ -17,6 +17,7 @@ try:
 except ImportError:
     from playwright.sync_api import sync_playwright
 from playwright_stealth import Stealth
+from stealth_config import apply_stealth_to_context
 
 STRIP_AUTOMATION_ARGS = [
     "--disable-field-trial-config",
@@ -174,7 +175,24 @@ def terminate_chrome_processes(user_data_dir=None, port=None, log_fn=print):
                     except OSError: pass
             except Exception: pass
             
-        if os.name != "nt":
+        if os.name == "nt":
+            try:
+                import csv
+                out = subprocess.check_output(
+                    ['wmic', 'process', 'get', 'ProcessId,CommandLine', '/format:csv'],
+                    text=True, timeout=5, stderr=subprocess.DEVNULL
+                )
+                reader = csv.reader([l for l in out.splitlines() if l.strip()])
+                next(reader, None)
+                for row in reader:
+                    if len(row) >= 3:
+                        cmd = row[1].lower()
+                        pid_str = row[2].strip()
+                        if abs_dir.lower() in cmd and pid_str.isdigit():
+                            subprocess.run(['taskkill', '/F', '/T', '/PID', pid_str], capture_output=True, timeout=3)
+            except Exception:
+                pass
+        else:
             try:
                 subprocess.run(f"pkill -9 -f 'user-data-dir={abs_dir}'", shell=True, capture_output=True, timeout=5)
             except Exception: pass
@@ -708,6 +726,8 @@ def update_account_profile_standalone(account_id, display_name=None, bio=None, l
                 launch_kw.pop("channel", None)
                 context = p.chromium.launch_persistent_context(**launch_kw)
         page = context.pages[0] if context.pages else context.new_page()
+        try: apply_stealth_to_context(context)
+        except Exception: pass
         try:
             ok = update_twitter_profile(
                 page=page,
@@ -1549,6 +1569,8 @@ def login_twitter_with_credentials(
                 context = p.chromium.launch_persistent_context(**launch_kw)
         
         page = context.pages[0] if context.pages else context.new_page()
+        try: apply_stealth_to_context(context)
+        except Exception: pass
         
         try:
             log_fn("Navigating to https://x.com/login...")

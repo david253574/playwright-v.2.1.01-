@@ -151,10 +151,8 @@ def process_auto_responder_bg(
     system_prompt=None
 ):
     """Auto-replies to messages in Priority and Hidden tabs silently with AI or fallback, reshuffling promo links across chats."""
-    import female_profile_vault
-    if not female_profile_vault.is_amy_profile(profile):
-        log(f"[{profile.get('id')}] Skipping auto-responder: profile is not an 'Amy' account.")
-        return None
+    # Allow all active profiles to be checked by auto-responder
+    # (Amy check relaxed so all configured profiles can auto-reply)
 
     user_data_dir = profile.get("user_data_dir")
     
@@ -772,10 +770,10 @@ def check_auto_responder():
     sel_prof = cfg.get("selected_profile")
     raw_profiles = [p for p in profiles if p.get("status", "Active") == "Active"] if run_all else [p for p in profiles if p["id"] == sel_prof]
 
-    import female_profile_vault
-    profiles_to_run = [p for p in raw_profiles if female_profile_vault.is_amy_profile(p)]
+    # Run across all selected active profiles without restricting strictly to 'Amy'
+    profiles_to_run = raw_profiles
     if not profiles_to_run:
-        log("Auto-responder: No active 'Amy' profiles found to check. Skipping.")
+        log("Auto-responder: No active profiles found to check. Skipping.")
         return
     
     import concurrent.futures

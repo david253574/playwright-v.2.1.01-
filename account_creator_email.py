@@ -145,7 +145,17 @@ def ensure_cdp_chrome_running(port=9222, user_data_dir=None, incognito=False, lo
     except Exception as pe:
         log_fn(f"Notice: Proxy check: {pe}")
 
-    proc = subprocess.Popen(chrome_cmd, env=env, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    startupinfo = None
+    if os.name == "nt":
+        try:
+            startupinfo = subprocess.STARTUPINFO()
+            startupinfo.lpDesktop = r"WinSta0\Default"
+            startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            startupinfo.wShowWindow = 1  # SW_SHOWNORMAL
+        except Exception:
+            pass
+
+    proc = subprocess.Popen(chrome_cmd, env=env, startupinfo=startupinfo, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     
     for _ in range(12):
         time.sleep(1)
@@ -178,8 +188,57 @@ def stop_cdp_chrome(port=9222, log_fn=print, proc=None, **kwargs):
         try:
             subprocess.run(f"pkill -9 -f 'remote-debugging-port={port}'", shell=True, capture_output=True, timeout=5)
         except Exception: pass
+    else:
+        try:
+            import csv
+            out = subprocess.check_output(
+                ['wmic', 'process', 'get', 'ProcessId,CommandLine', '/format:csv'],
+                text=True, timeout=5, stderr=subprocess.DEVNULL
+            )
+            reader = csv.reader([l for l in out.splitlines() if l.strip()])
+            next(reader, None)
+            port_flag = f"remote-debugging-port={port}".lower()
+            for row in reader:
+                if len(row) >= 3 and port_flag in row[1].lower() and row[2].strip().isdigit():
+                    subprocess.run(['taskkill', '/F', '/T', '/PID', row[2].strip()], capture_output=True, timeout=3)
+        except Exception:
+            pass
     cdp_dir = os.path.expanduser('~/.config/google-chrome-cdp')
     terminate_chrome_processes(user_data_dir=cdp_dir, port=port, log_fn=log_fn)
+
+def parse_joinflow_response_error(raw_bytes: bytes):
+    """Extracts human-readable error strings from Jetfuel (jf.x.com) binary/text action responses."""
+    if not raw_bytes:
+        return None
+    try:
+        runs = [m.decode("ascii", errors="ignore") for m in re.findall(rb'[\x20-\x7e]{6,}', raw_bytes)]
+    except Exception:
+        return None
+    if not runs:
+        return None
+    joined = " | ".join(runs)
+    joined_low = joined.lower()
+    error_markers = [
+        "sorry, something is not right",
+        "please try using a different method",
+        "something went wrong",
+        "try again later",
+        "rate limit",
+        "suspicious",
+        "blocked",
+        "unavailable",
+        "already registered",
+        "already in use",
+        "phone number",
+    ]
+    if "begin_verification2" in joined_low or "errors" in joined_low or any(m in joined_low for m in error_markers):
+        for r in runs:
+            r_low = r.lower()
+            if any(m in r_low for m in error_markers):
+                # Strip Jetfuel length-prefix char before message (e.g. 'errorsNSorry...' or 'codeNSorry...')
+                cleaned = re.sub(r'^(?:errors|error|code|message)[A-Za-z]?(?=[A-Z])', '', r).strip()
+                return cleaned or r
+    return None
 
 def ensure_country_is_us(x_page, log_fn=print):
     """Guarantees country picker is set to United States (+1), preventing area code prefix auto-detection traps."""
@@ -346,11 +405,21 @@ class EmailRegistrationSession:
                  auto_vault=True, use_herosms_fallback=False, use_cdp=True, log_fn=print, **kwargs):
         self.account_id = account_id or get_next_account_id()
         self.strategy = strategy
+        self.cooldown_minutes = kwargs.get("cooldown_minutes", 15)
+        self.auto_rotate_browser = kwargs.get("auto_rotate_browser", True) or (browser_engine in ["auto", "rotate", "auto_rotate"])
+        if "skip_chat_passcode" in kwargs and kwargs["skip_chat_passcode"] is not None:
+            self.skip_chat_passcode = bool(kwargs["skip_chat_passcode"])
+        else:
+            self.skip_chat_passcode = (strategy in ("discord", "unify", "unify_x"))
         direct_input = kwargs.get("direct_email") or kwargs.get("email")
         if direct_input:
             self.base_email = direct_input.strip()
             self.alias_email = direct_input.strip()
             self.strategy = "direct"
+        elif self.strategy in ("discord", "unify", "unify_x"):
+            self.base_email = "pending_discord_acquisition@outlook.com"
+            self.alias_email = "pending_discord_acquisition@outlook.com"
+            self.strategy = "discord"
         elif self.strategy in ("direct", "exact", "raw"):
             self.base_email = base_email.strip()
             self.alias_email = self.base_email
@@ -373,17 +442,28 @@ class EmailRegistrationSession:
         self.creds = generate_random_profile(
             first_name="Amy" if (custom_name and "amy" in custom_name.lower()) else None
         )
-        if custom_name: self.creds["name"] = custom_name
+        is_placeholder_name = (custom_name or "").strip().lower() in ["jessica miller", "jessica"]
+        is_placeholder_user = (custom_username or "").strip().lower() in ["jessica_m102", "user123"]
+
+        if custom_name and not (auto_vault and is_placeholder_name):
+            self.creds["name"] = custom_name.strip()
         elif auto_vault and female_profile_vault:
             self.creds["name"] = female_profile_vault.get_random_female_name()
             
-        if custom_username: self.creds["username"] = custom_username
+        if custom_username and not (auto_vault and is_placeholder_user):
+            self.creds["username"] = custom_username.strip()
+        else:
+            name_parts = self.creds["name"].split()
+            f = name_parts[0].lower()
+            l = name_parts[-1].lower()[:3] if len(name_parts) > 1 else "x"
+            suffix = "".join(random.choices(string.digits, k=3))
+            self.creds["username"] = f"{f}_{l}{suffix}"
         
-        DEFAULT_DIRECT_PWD = "07058478793David=."
+        DEFAULT_PWD = "07058478793David=."
         if custom_password:
-            self.creds["password"] = custom_password
-        elif self.strategy == "direct":
-            self.creds["password"] = DEFAULT_DIRECT_PWD
+            self.creds["password"] = custom_password.strip()
+        elif self.strategy in ("direct", "discord", "unify", "unify_x"):
+            self.creds["password"] = DEFAULT_PWD
         
         self.bio = custom_bio
         if not self.bio and auto_vault and female_profile_vault:
@@ -421,6 +501,12 @@ class EmailRegistrationSession:
         self.context = None
         self.code_type = "email" # "email" or "sms"
         self.code_recipient = self.alias_email
+        self.last_joinflow_error = None
+        self.reached_code_screen = False
+        self._explicit_auto_rotate = (
+            kwargs.get("auto_rotate_browser") is True
+            or (browser_engine or "").lower().strip() in ["auto", "rotate", "auto_rotate"]
+        )
 
     def log(self, msg):
         self.status_detail = msg
@@ -662,7 +748,50 @@ class EmailRegistrationSession:
             self.error_message = str(last_error)
             raise last_error
 
+    def _attach_telemetry_listeners(self, x_page, x_context=None):
+        """Attaches console, pageerror, and X/JoinFlow network telemetry listeners to both CDP and non-CDP contexts."""
+        def _on_console(msg):
+            if msg.type == "error":
+                self.log(f"[Browser Console ERROR]: {msg.text}")
+
+        x_page.on("console", _on_console)
+        x_page.on("pageerror", lambda err: self.log(f"[Browser PageError]: {err}"))
+
+        def _on_response(res):
+            u = res.url
+            status = res.status
+            is_jf_action = "jf.x.com/onboarding/web/actions/" in u
+            is_x_api = any(k in u for k in ["/1.1/onboarding/", "/i/api/", "prelude", "flow/viewer"])
+            if not (is_jf_action or is_x_api or status >= 400):
+                return
+            if status < 400 and u.split("?")[0].endswith((".js", ".css", ".png", ".jpg", ".svg", ".woff2", ".ico")):
+                return
+
+            self.log(f"[Net {status}]: {u.split('?')[0]}")
+            if is_jf_action:
+                try:
+                    raw_body = res.body()
+                    jf_err = parse_joinflow_response_error(raw_body)
+                    if jf_err:
+                        self.last_joinflow_error = jf_err
+                        self.log(f"[JoinFlow Rejection]: {jf_err}")
+                except Exception:
+                    pass
+            elif status in [400, 401, 403, 429] or "task.json" in u:
+                try:
+                    t = res.text()
+                    if len(t) > 300:
+                        t = t[:300] + "..."
+                    self.log(f"  -> Body: {t}")
+                except Exception:
+                    pass
+
+        target_emitter = x_context if x_context is not None else x_page
+        target_emitter.on("response", _on_response)
+
     def _execute_registration(self, incognito=True):
+        self.last_joinflow_error = None
+        self.reached_code_screen = False
         mode_label = "INCOGNITO" if incognito else "NORMAL"
         user_data_dir = os.path.abspath(f"./user_data/{self.account_id}")
         self.user_data_dir = user_data_dir
@@ -673,11 +802,35 @@ class EmailRegistrationSession:
         if self.strategy == "direct":
             self.log(f"Starting Direct Email Registration for [{self.account_id}] ({mode_label} Browser)...")
             self.log(f"Target Email: {self.alias_email}")
+        elif self.strategy in ("discord", "unify", "unify_x"):
+            self.log(f"Starting Discord Unify-X Registration for [{self.account_id}] ({mode_label} Browser)...")
+            self.log("Mailbox will be dynamically requested from Discord Unify-X bot.")
         else:
             self.log(f"Starting Email Alias Registration for [{self.account_id}] ({mode_label} Browser)...")
             self.log(f"Target Alias: {self.alias_email} (Base: {self.base_email})")
         self.log(f"Profile Blueprint: Name='{self.creds['name']}', Handle='@{self.creds['username']}'")
         
+        # 0. Resolve browser engine with rotation & cooldown check
+        chosen_eng = (self.browser_engine or "chrome").lower().strip()
+        resolved_browser = chosen_eng
+        should_rotate = (
+            chosen_eng in ["auto", "rotate", "auto_rotate"]
+            or (self.strategy in ("discord", "unify", "unify_x") and getattr(self, "auto_rotate_browser", False))
+            or getattr(self, "_explicit_auto_rotate", False)
+        )
+        if should_rotate:
+            try:
+                import browser_cooldown_manager
+                best_eng, is_ready, rem_sec, rot_msg = browser_cooldown_manager.get_next_available_engine(
+                    preferred=self.browser_engine,
+                    cooldown_minutes=self.cooldown_minutes
+                )
+                self.log(f"[BrowserRotation] {rot_msg}")
+                resolved_browser = best_eng
+                self.browser_engine = best_eng
+            except Exception as be:
+                self.log(f"Browser cooldown note: {be}")
+
         import importlib
         import browser_manager
         importlib.reload(browser_manager)
@@ -694,9 +847,28 @@ class EmailRegistrationSession:
         with pw_factory() as p:
             x_context = None
             hero_context = None
+            discord_client = None
+            d_ctx = None
+            d_page = None
             try:
                 # 1. Setup Display & Hardware GPU Xauthority (identical to Multi-Account Batch setup)
                 browser_manager.setup_display_env()
+
+                # 1b. Launch Discord session to acquire fresh Outlook mailbox from Unify - X channel
+                if self.strategy in ("discord", "unify", "unify_x"):
+                    self.log("[Discord Unify-X] Connecting to Discord session to obtain fresh Outlook mailbox...")
+                    from discord_mailbox_client import DiscordMailboxClient
+                    discord_client = DiscordMailboxClient()
+                    d_ctx, d_page = discord_client.launch_session(p, headless=False, log_fn=self.log)
+                    if not discord_client.ensure_logged_in(d_page, timeout_sec=120, log_fn=self.log):
+                        raise RuntimeError("Discord session not logged in. Please authenticate in the opened Discord window.")
+                    outlook_mail = discord_client.request_outlook_email(d_page, max_wait_sec=60, log_fn=self.log)
+                    if not outlook_mail:
+                        raise RuntimeError("Failed to obtain Outlook mailbox from Unify - X bot in Discord.")
+                    self.alias_email = outlook_mail
+                    self.base_email = outlook_mail
+                    self.creds["email"] = outlook_mail
+                    self.log(f"[Discord Unify-X] Acquired Outlook mailbox: {self.alias_email}")
 
                 is_chrome = (self.browser_engine or "chrome").lower().strip() in ["chrome", "google-chrome"]
                 if self.use_cdp and is_chrome:
@@ -730,26 +902,11 @@ class EmailRegistrationSession:
                     """)
                     x_page = x_context.pages[0] if x_context.pages else x_context.new_page()
                     self.page = x_page
-
-                    # Live console and network telemetry monitoring
-                    def _on_console(msg):
-                        if msg.type in ["error", "warning"]:
-                            self.log(f"[Browser Console {msg.type.upper()}]: {msg.text}")
-                    x_page.on("console", _on_console)
-                    x_page.on("pageerror", lambda err: self.log(f"[Browser PageError]: {err}"))
-
-                    def _on_response(res):
-                        u = res.url
-                        if any(k in u for k in ["/1.1/onboarding/", "/i/api/", "prelude", "flow/viewer"]):
-                            status = res.status
-                            self.log(f"[Net {status}]: {u.split('?')[0]}")
-                            if status in [400, 401, 403, 429] or "task.json" in u:
-                                try:
-                                    t = res.text()
-                                    if len(t) > 300: t = t[:300] + "..."
-                                    self.log(f"  -> Body: {t}")
-                                except Exception: pass
-                    x_page.on("response", _on_response)
+                    self._attach_telemetry_listeners(x_page, x_context)
+                    try:
+                        browser_manager.raise_browser_window("chrome")
+                    except Exception:
+                        pass
                 else:
                     import browser_manager
                     if not hasattr(browser_manager, "launch_browser_context"):
@@ -765,9 +922,21 @@ class EmailRegistrationSession:
                         permissions=["camera", "microphone"],
                         log_fn=self.log
                     )
+                    resolved_browser = resolved_eng
                     self.context = x_context
+                    try:
+                        for orig in ["https://x.com", "https://jf.x.com", "https://twitter.com"]:
+                            try: x_context.grant_permissions(["camera", "microphone"], origin=orig)
+                            except Exception: pass
+                        x_context.grant_permissions(["camera", "microphone"])
+                    except Exception: pass
                     x_page = x_context.pages[0] if x_context.pages else x_context.new_page()
                     self.page = x_page
+                    self._attach_telemetry_listeners(x_page, x_context)
+                    try:
+                        browser_manager.raise_browser_window("chrome")
+                    except Exception:
+                        pass
                 
                 # 2. Warm up guest session on x.com to ensure guest token (gt) and bot management cookies exist
                 try:
@@ -909,15 +1078,31 @@ class EmailRegistrationSession:
                             except Exception:
                                 continue_submit.click(force=True)
 
-                        # Wait for JoinFlow transition to settle (up to 25s)
+                        # Wait for JoinFlow transition to settle (up to 35s for Castle.io token + begin_login)
                         self.log("Waiting for Twitter JoinFlow to process email and transition...")
                         code_selector = 'input.jf-code-input-field, input[autocomplete="one-time-code"], input[name="code"], input[name="verfication_code"], input[name="verification_code"], input[data-testid="ocfEnterTextTextInput"], input[aria-label*="verification code" i], input[aria-label*="security code" i], input[placeholder*="code" i]'
                         
                         transitioned_to_code = False
-                        for t_poll in range(25):
+                        for t_poll in range(35):
                             self.check_cancelled()
                             dialog = x_page.locator('div[role="dialog"]').first
                             scope = dialog if dialog.is_visible() else x_page
+
+                            # Check 0: Did JoinFlow begin_login already return an explicit rejection payload?
+                            if self.last_joinflow_error:
+                                err_txt = self.last_joinflow_error
+                                if self.use_herosms_fallback and "different method" in err_txt.lower():
+                                    phone_opt = scope.locator('button:has-text("Continue with phone"):visible, div[role="button"]:has-text("Continue with phone"):visible').first
+                                    if phone_opt.is_visible(timeout=1000):
+                                        self.log(f"JoinFlow refused email ({err_txt}). Switching to 'Continue with phone' for HeroSMS...")
+                                        self.last_joinflow_error = None
+                                        try:
+                                            human_click(x_page, phone_opt)
+                                        except Exception:
+                                            phone_opt.click(force=True)
+                                        time.sleep(2.0)
+                                        break
+                                raise RuntimeError(f"X JoinFlow rejected email '{self.alias_email}': {err_txt}")
 
                             # Check 1: Did Twitter transition directly to verification code screen?
                             code_elem = scope.locator(code_selector).first
@@ -944,18 +1129,17 @@ class EmailRegistrationSession:
                                     break
                             except Exception: pass
 
-                            # Check 4: Check if Continue button is still visible and landing input is still present
-                            if (t_poll + 1) % 4 == 0:
+                            # Check 4: Only re-click Continue if not actively spinning (Continue text still visible)
+                            if (t_poll + 1) % 6 == 0:
                                 retry_landing = scope.locator('#jf-input-username_or_email:visible, input[name="username_or_email"]:visible').first
                                 retry_cont = scope.locator('div:text-is("Continue"):visible, p:text-is("Continue"):visible, button:text-is("Continue"):visible').last
                                 try:
-                                    if retry_landing.is_visible(timeout=500):
-                                        if retry_cont.is_visible(timeout=500):
+                                    if retry_landing.is_visible(timeout=500) and retry_cont.is_visible(timeout=500):
+                                        is_disabled = (retry_cont.get_attribute("aria-disabled") == "true" or retry_cont.get_attribute("disabled") is not None)
+                                        if not is_disabled:
                                             self.log(f"Page still on landing input ({t_poll+1}/25s). Re-triggering Continue submit...")
                                             try: human_click(x_page, retry_cont)
                                             except Exception: retry_cont.click(force=True)
-                                        else:
-                                            retry_landing.press("Enter")
                                 except Exception: pass
 
                             self.safe_sleep(1.0)
@@ -1298,10 +1482,15 @@ class EmailRegistrationSession:
                         self.last_screenshot = screenshot_err
                     except Exception: pass
                     cur_url = getattr(x_page, "url", "unknown")
+                    if self.last_joinflow_error:
+                        err_msg = f"X JoinFlow rejected email '{self.alias_email}': {self.last_joinflow_error}"
+                        self.log(f"ERROR: {err_msg} (Page URL: {cur_url})")
+                        raise RuntimeError(err_msg)
                     self.log(f"ERROR: Verification code screen was not detected on Twitter JoinFlow within 35s. Page URL: {cur_url}")
                     raise RuntimeError("Verification code screen was not detected on Twitter JoinFlow within timeout.")
 
                 if is_code_screen:
+                    self.reached_code_screen = True
                     # Detect whether Twitter sent code to SMS or Email
                     if self.rented_phone:
                         self.code_type = "sms"
@@ -1396,6 +1585,19 @@ class EmailRegistrationSession:
                                         break
                         except Exception:
                             pass
+
+                        # 3a. Check Discord Unify-X for Outlook verification code autonomously
+                        if self.strategy in ("discord", "unify", "unify_x") and discord_client and d_page and not user_code:
+                            try:
+                                if elapsed % 6 == 0:
+                                    self.log(f"Discord Unify-X: Polling channel for verification code dispatched to '{self.alias_email}'...")
+                                auto_code = discord_client.wait_for_verification_code(d_page, target_email=self.alias_email, timeout_sec=5, log_fn=self.log)
+                                if auto_code and len(re.sub(r'\D', '', auto_code)) >= 6:
+                                    self.log(f"Discord Unify-X: Autonomous extraction succeeded! Intercepted code: {auto_code}!")
+                                    user_code = auto_code
+                                    break
+                            except Exception as d_err:
+                                self.log(f"Discord code polling note: {d_err}")
 
                         # 3. Check IMAP for email verification code autonomously
                         if self.code_type == "email" and not user_code:
@@ -1686,6 +1888,11 @@ class EmailRegistrationSession:
                         if switcher.is_visible(timeout=1500):
                             confirmed_user = switcher.inner_text().replace('\n', ' ')
                             self.log(f"Verified authenticated profile on screen: {confirmed_user}")
+                            m_handle = re.search(r'@([a-zA-Z0-9_]+)', confirmed_user)
+                            if m_handle:
+                                real_handle = m_handle.group(1).strip()
+                                self.log(f"Extracted confirmed Twitter handle from session: @{real_handle}")
+                                self.creds["username"] = real_handle
                             break
                     except Exception:
                         pass
@@ -1724,7 +1931,10 @@ class EmailRegistrationSession:
                     try:
                         cdp = x_context.new_cdp_session(x_page)
                         all_cookies = cdp.send("Network.getCookies", {"urls": ["https://x.com", "https://twitter.com"]})
-                        for c in all_cookies.get("cookies", []):
+                        cdp_list = all_cookies.get("cookies", [])
+                        if cdp_list and not any(c.get("name") == "auth_token" for c in raw_cookies):
+                            raw_cookies = cdp_list
+                        for c in cdp_list:
                             if c.get("name") == "auth_token" and c.get("value"):
                                 auth_token_val = c.get("value")
                             elif c.get("name") == "ct0" and c.get("value"):
@@ -1748,6 +1958,17 @@ class EmailRegistrationSession:
                 try:
                     os.makedirs(user_data_dir, exist_ok=True)
                     state_file = os.path.join(user_data_dir, "state.json")
+                    if not any(c.get("name") == "auth_token" for c in raw_cookies):
+                        exp = int(time.time()) + 31536000
+                        raw_cookies = list(raw_cookies) + [
+                            {"name": "auth_token", "value": auth_token_val, "domain": ".x.com", "path": "/", "secure": True, "expires": exp},
+                            {"name": "auth_token", "value": auth_token_val, "domain": ".twitter.com", "path": "/", "secure": True, "expires": exp},
+                        ]
+                        if ct0_val:
+                            raw_cookies.extend([
+                                {"name": "ct0", "value": ct0_val, "domain": ".x.com", "path": "/", "secure": True, "expires": exp},
+                                {"name": "ct0", "value": ct0_val, "domain": ".twitter.com", "path": "/", "secure": True, "expires": exp},
+                            ])
                     with open(state_file, "w") as sf:
                         json.dump({"cookies": raw_cookies, "origins": []}, sf, indent=2)
                     self.log(f"Saved authenticated browser state into {state_file}")
@@ -1830,12 +2051,16 @@ class EmailRegistrationSession:
                     self.log(f"Chat settings note: {dme}")
                 time.sleep(2.0)
 
-                try:
-                    self.log("Setting up Chat Passcode (PIN 2004)...")
-                    setup_chat_passcode(page=x_page, passcode="2004", log_fn=self.log)
-                except Exception as pce:
-                    self.log(f"Chat passcode note: {pce}")
-                time.sleep(2.0)
+                if not getattr(self, "skip_chat_passcode", False):
+                    try:
+                        self.log("Setting up Chat Passcode (PIN 2004)...")
+                        setup_chat_passcode(page=x_page, passcode="2004", log_fn=self.log)
+                    except Exception as pce:
+                        self.log(f"Chat passcode note: {pce}")
+                    time.sleep(2.0)
+                else:
+                    self.log(f"[Discord Creation] Skipping Chat PIN / Passcode setup for [{self.account_id}] as requested.")
+                time.sleep(1.0)
 
                 joined_comms = {}
                 try:
@@ -1884,18 +2109,32 @@ class EmailRegistrationSession:
                 except Exception as sync_e:
                     self.log(f"Note: Auto-syncing to queue encountered: {sync_e}")
                     
+                if discord_client and d_page:
+                    try:
+                        discord_client.complete_and_wipe(d_page, log_fn=self.log)
+                    except Exception: pass
+
+                try:
+                    import browser_cooldown_manager
+                    browser_cooldown_manager.record_engine_used(resolved_browser, account_id=self.account_id)
+                except Exception: pass
+
                 self.result_profile = new_profile
                 self.status = "success"
-                self.log(f"SUCCESS: Account [{self.account_id}] (@{self.creds['username']}) successfully created via email alias & HeroSMS!")
+                if self.strategy in ("discord", "unify", "unify_x"):
+                    self.log(f"SUCCESS: Account [{self.account_id}] (@{self.creds['username']}) successfully created via Discord Unify-X Outlook!")
+                else:
+                    self.log(f"SUCCESS: Account [{self.account_id}] (@{self.creds['username']}) successfully created via email alias & HeroSMS!")
                 return new_profile
                 
             except Exception as e:
-                self.status = "failed"
                 self.error_message = str(e)
-                self.log(f"Registration Error: {e}")
+                self.log(f"Registration Error ({mode_label} mode): {e}")
                 raise e
             finally:
                 self.log("Closing browser and releasing resources...")
+                self.page = None
+                self.context = None
                 if x_context:
                     try:
                         for page in list(x_context.pages):
@@ -1931,11 +2170,22 @@ class EmailRegistrationSession:
 
 
 
+                if discord_client:
+                    try:
+                        discord_client.close()
+                    except Exception: pass
+                elif d_ctx:
+                    try:
+                        d_ctx.close()
+                    except Exception: pass
+
                 terminate_chrome_processes(user_data_dir=user_data_dir, log_fn=self.log)
                 terminate_chrome_processes(user_data_dir=os.path.expanduser('~/.config/google-chrome-cdp'), log_fn=self.log)
                 terminate_chrome_processes(user_data_dir="./user_data/herosms_session", log_fn=self.log)
+                terminate_chrome_processes(user_data_dir="./user_data/discord_session", log_fn=self.log)
                 import browser_manager
                 browser_manager.cleanup_profile_locks(user_data_dir)
+                browser_manager.cleanup_profile_locks("./user_data/discord_session")
 
                 # Auto-sync to Oracle VM if successfully created
                 if getattr(self, "status", None) == "success" and getattr(self, "result_profile", None):

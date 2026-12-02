@@ -68,22 +68,45 @@ def get_ssh_key_path() -> Optional[str]:
         os.path.expanduser("~/Downloads/ssh-key-2026-11-04 (1).key"),
         "/home/david/Downloads/ssh-key-2026-11-04 (1).key",
         os.path.expanduser("~/.ssh/id_rsa"),
-        os.path.expanduser("~/.ssh/id_ed25519")
+        os.path.expanduser("~/.ssh/id_ed25519"),
+        os.path.join(os.environ.get("USERPROFILE", ""), ".ssh", "oracle_key.key"),
+        os.path.join(os.environ.get("USERPROFILE", ""), ".ssh", "id_rsa"),
+        os.path.join(os.environ.get("USERPROFILE", ""), ".ssh", "id_ed25519"),
+        os.path.join(os.environ.get("USERPROFILE", ""), "Downloads", "ssh-key-2026-11-04 (1).key"),
     ]
+    for search_dir in [
+        os.path.expanduser("~/.ssh"),
+        os.path.expanduser("~/Downloads"),
+        os.path.join(os.environ.get("USERPROFILE", ""), ".ssh"),
+        os.path.join(os.environ.get("USERPROFILE", ""), "Downloads")
+    ]:
+        if os.path.isdir(search_dir):
+            try:
+                for f in os.listdir(search_dir):
+                    if (f.endswith(".key") or f.endswith(".pem")) and any(k in f.lower() for k in ["oracle", "ssh-key"]):
+                        candidates.append(os.path.join(search_dir, f))
+            except Exception: pass
+
     for c in candidates:
-        if os.path.isfile(c):
+        if c and os.path.isfile(c):
             return c
     return None
 
 def get_ssh_base_opts(key_path: Optional[str] = None) -> List[str]:
     """Builds standard SSH command arguments."""
     opts = [
+        "-o", "BatchMode=yes",
+        "-o", "GSSAPIAuthentication=no",
         "-o", "StrictHostKeyChecking=no",
-        "-o", "ConnectTimeout=30",
-        "-o", "ControlMaster=auto",
-        "-o", f"ControlPath={SSH_CONTROL_PATH}",
-        "-o", "ControlPersist=120s"
+        "-o", "ConnectTimeout=30"
     ]
+    if os.name != 'nt':
+        opts.extend([
+            "-T",
+            "-o", "ControlMaster=auto",
+            "-o", f"ControlPath={SSH_CONTROL_PATH}",
+            "-o", "ControlPersist=120s"
+        ])
     key = key_path or get_ssh_key_path()
     if key and os.path.isfile(key):
         opts.extend(["-i", key])
@@ -116,14 +139,14 @@ def get_oracle_config() -> Dict[str, Any]:
                 pass
     return cfg
 
-def run_remote_python(script_str: str, host: str = DEFAULT_ORACLE_HOST, user: str = DEFAULT_ORACLE_USER, timeout: int = 45) -> subprocess.CompletedProcess:
+def run_remote_python(script_str: str, host: str = DEFAULT_ORACLE_HOST, user: str = DEFAULT_ORACLE_USER, timeout: int = 90) -> subprocess.CompletedProcess:
     """Executes a Python snippet on the remote host via piped standard input over multiplexed SSH."""
     target = f"{user}@{host}" if user else host
     ssh_opts = get_ssh_base_opts()
-    ssh_cmd = ["ssh", *ssh_opts, target, "python3"]
+    ssh_cmd = ["ssh", *ssh_opts, target, "python3", "-"]
     return subprocess.run(ssh_cmd, input=script_str, text=True, capture_output=True, timeout=timeout)
 
-def is_oracle_reachable(host: str = DEFAULT_ORACLE_HOST, user: str = DEFAULT_ORACLE_USER, timeout: int = 20) -> bool:
+def is_oracle_reachable(host: str = DEFAULT_ORACLE_HOST, user: str = DEFAULT_ORACLE_USER, timeout: int = 35) -> bool:
     """Checks if the Oracle VM is reachable over SSH."""
     try:
         res = run_remote_python("print('PONG')\n", host=host, user=user, timeout=timeout)
@@ -133,7 +156,7 @@ def is_oracle_reachable(host: str = DEFAULT_ORACLE_HOST, user: str = DEFAULT_ORA
 
 REMOTE_PROFILES_CACHE_FILE = "remote_profiles_cache.json"
 
-def get_remote_profiles(max_cache_age: int = 45, timeout: int = 5) -> List[Dict[str, Any]]:
+def get_remote_profiles(max_cache_age: int = 45, timeout: int = 45) -> List[Dict[str, Any]]:
     """
     Fetches the profile list from the Oracle VM.
     Uses a local file cache (max_cache_age seconds) to prevent SSH delays on rapid calls.
@@ -300,44 +323,134 @@ def sync_account_to_oracle(
 
     log_fn(f"[OracleSync] >>> Syncing [{account_id}] (@{profile_dict.get('username')}) to Oracle VM ({target}) <<<")
 
-    remote_user_data = f"{remote_base}/user_data/{account_id}"
+    # 1. Resolve safe remote target slot BEFORE transferring files so active remote slots are never overwritten
+    new_user_l = str(profile_dict.get("username", "")).strip().lower()
+    new_email_l = str(profile_dict.get("email", "")).strip().lower()
+    new_tok_s = str(profile_dict.get("auth_token", "")).strip()
+    resolve_script = f"""
+import json, os, re
+target_path = '{remote_base}/profiles.json'
+req_id = {repr(account_id)}
+new_user = {repr(new_user_l)}
+new_email = {repr(new_email_l)}
+new_tok = {repr(new_tok_s)}
+dead_statuses = ('Suspended', 'Disabled', 'Restricted', 'Not Found / Deleted')
 
-    # 1. Ensure remote directory exists
-    mkdir_script = f"import os\nos.makedirs('{remote_user_data}', exist_ok=True)\nprint('MKDIR_OK')\n"
+profiles = []
+if os.path.exists(target_path):
     try:
-        res = run_remote_python(mkdir_script, host=host, user=user, timeout=45)
-        if "MKDIR_OK" not in res.stdout:
-            log_fn(f"[OracleSync] Remote directory check note: {res.stderr.strip()}")
+        with open(target_path, 'r', encoding='utf-8') as f:
+            profiles = json.load(f)
+    except Exception:
+        profiles = []
+
+target_id = req_id
+for p in profiles:
+    if p.get('id') == req_id:
+        st = str(p.get('status', 'Active')).strip()
+        ex_user = str(p.get('username', '')).strip().lower()
+        ex_email = str(p.get('email', '')).strip().lower()
+        ex_tok = str(p.get('auth_token', '')).strip()
+        same_account = (
+            (new_tok and ex_tok and new_tok == ex_tok) or
+            (ex_user == new_user and (not new_email or not ex_email or ex_email == new_email))
+        )
+        if st not in dead_statuses and not same_account:
+            used_active_ids = set()
+            for ep in profiles:
+                if str(ep.get('status', 'Active')).strip() not in dead_statuses:
+                    m = re.search(r'\\d+', str(ep.get('id', '')))
+                    if m:
+                        used_active_ids.add(int(m.group()))
+            num = 1
+            while num in used_active_ids:
+                num += 1
+            target_id = f"account {{num}}"
+        break
+
+remote_dir = f"{remote_base}/user_data/{{target_id}}"
+os.makedirs(remote_dir, exist_ok=True)
+print("TARGET_ID:" + target_id)
+"""
+    target_account_id = account_id
+    try:
+        res = run_remote_python(resolve_script, host=host, user=user, timeout=60)
+        for line in res.stdout.splitlines():
+            if line.startswith("TARGET_ID:"):
+                target_account_id = line.split("TARGET_ID:", 1)[1].strip() or account_id
+                break
+        if "TARGET_ID:" not in res.stdout:
+            log_fn(f"[OracleSync] Remote slot check note: stdout='{res.stdout.strip()}' stderr='{res.stderr.strip()}'")
+            return False
     except Exception as e:
-        log_fn(f"[OracleSync] Remote directory check failed: {e}")
+        log_fn(f"[OracleSync] Remote slot check failed: {e}")
         return False
 
-    # 2. Rsync user_data/{account_id} excluding volatile browser caches
+    if target_account_id != account_id:
+        log_fn(f"[OracleSync] Slot [{account_id}] is active on Oracle with another account -> routing to [{target_account_id}].")
+
+    remote_user_data = f"{remote_base}/user_data/{target_account_id}"
+
+    # 2. Rsync / Tar user_data/{account_id} excluding volatile browser caches
     local_user_data = os.path.join(local_base_dir, "user_data", account_id)
     if os.path.exists(local_user_data):
         log_fn(f"[OracleSync] Transferring session directory: {local_user_data} -> {remote_user_data}...")
-        ssh_opts_list = get_ssh_base_opts()
-        ssh_r_opts = " ".join(f"'{opt}'" if " " in opt else opt for opt in ssh_opts_list)
-        rsync_cmd = [
-            "rsync",
-            "-avz",
-            "--update",
-            *RSYNC_EXCLUDES,
-            "-e", f"ssh {ssh_r_opts}",
-            f"{local_user_data}/",
-            f"{target}:{remote_user_data}/"
-        ]
-        try:
-            rs_res = subprocess.run(rsync_cmd, capture_output=True, text=True, timeout=120)
-            if rs_res.returncode != 0:
-                log_fn(f"[OracleSync] Rsync note (code {rs_res.returncode}): {rs_res.stderr.strip()}")
-            else:
-                log_fn(f"[OracleSync] Session directory synced successfully.")
-        except Exception as re:
-            log_fn(f"[OracleSync] Rsync execution error: {re}")
-            return False
+        has_rsync = bool(shutil.which("rsync"))
+        synced_ok = False
+        if has_rsync:
+            ssh_opts_list = get_ssh_base_opts()
+            ssh_r_opts = " ".join(f"'{opt}'" if " " in opt else opt for opt in ssh_opts_list)
+            rsync_cmd = [
+                "rsync",
+                "-avz",
+                "--update",
+                *RSYNC_EXCLUDES,
+                "-e", f"ssh {ssh_r_opts}",
+                f"{local_user_data}/",
+                f"{target}:{remote_user_data}/"
+            ]
+            try:
+                rs_res = subprocess.run(rsync_cmd, capture_output=True, text=True, timeout=120)
+                if rs_res.returncode == 0:
+                    log_fn(f"[OracleSync] Session directory synced successfully via rsync.")
+                    synced_ok = True
+                else:
+                    log_fn(f"[OracleSync] Rsync note (code {rs_res.returncode}): {rs_res.stderr.strip()}")
+            except Exception as re:
+                log_fn(f"[OracleSync] Rsync execution note: {re}")
+
+        if not synced_ok:
+            # Fallback: stream compressed tarball over SSH (native on Windows & Linux, zero extra dependencies)
+            log_fn(f"[OracleSync] Packaging session via compressed tar stream...")
+            try:
+                import io, tarfile
+                buf = io.BytesIO()
+                with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+                    for root, dirs, files in os.walk(local_user_data):
+                        dirs[:] = [d for d in dirs if not any(k in d.lower() for k in ["cache", "crashpad", "optimization_guide", "serviceworker", "component_crx"])]
+                        for file in files:
+                            if any(k in file.lower() for k in [".lock", "singleton", "cache", "crx_cache"]):
+                                continue
+                            fpath = os.path.join(root, file)
+                            arcname = os.path.relpath(fpath, local_user_data).replace("\\", "/")
+                            try:
+                                tar.add(fpath, arcname=arcname)
+                            except Exception: pass
+                tar_bytes = buf.getvalue()
+                ssh_opts_list = get_ssh_base_opts()
+                tar_cmd = ["ssh", *ssh_opts_list, target, f"tar -xzf - -C '{remote_user_data}'"]
+                t_res = subprocess.run(tar_cmd, input=tar_bytes, capture_output=True, timeout=180)
+                if t_res.returncode == 0:
+                    log_fn(f"[OracleSync] Session directory synced successfully via compressed stream.")
+                    synced_ok = True
+                else:
+                    err_msg = t_res.stderr.decode('utf-8', errors='ignore') if isinstance(t_res.stderr, bytes) else str(t_res.stderr)
+                    log_fn(f"[OracleSync] Stream sync error: {err_msg}")
+            except Exception as te:
+                log_fn(f"[OracleSync] Stream packaging error: {te}")
+                return False
     else:
-        log_fn(f"[OracleSync] Note: Local session directory '{local_user_data}' not found. Skipping folder rsync.")
+        log_fn(f"[OracleSync] Note: Local session directory '{local_user_data}' not found. Skipping folder transfer.")
 
     # 3. Load local community cache and assignments for account_id to sync
     comm_cache_file = os.path.join(local_base_dir, "communities_cache.json")
@@ -364,7 +477,8 @@ def sync_account_to_oracle(
 
     # 4. Atomically merge profile entry, communities cache, assignments, and state.json into remote Oracle VM
     remote_profile_entry = dict(profile_dict)
-    remote_profile_entry["user_data_dir"] = f"{remote_base}/user_data/{account_id}"
+    remote_profile_entry["id"] = target_account_id
+    remote_profile_entry["user_data_dir"] = remote_user_data
     new_p_json = json.dumps(remote_profile_entry)
     new_comms_json = json.dumps(account_comms) if account_comms else "null"
     new_assigns_json = json.dumps(account_assignments) if account_assignments else "null"
@@ -390,9 +504,17 @@ for i, p in enumerate(profiles):
         found = True
         existing_status = str(p.get('status', 'Active')).strip()
         existing_user = str(p.get('username', '')).strip().lower()
+        existing_email = str(p.get('email', '')).strip().lower()
+        existing_tok = str(p.get('auth_token', '')).strip()
         new_user = str(new_p.get('username', '')).strip().lower()
+        new_email = str(new_p.get('email', '')).strip().lower()
+        new_tok = str(new_p.get('auth_token', '')).strip()
+        same_account = (
+            (new_tok and existing_tok and new_tok == existing_tok) or
+            (existing_user == new_user and (not new_email or not existing_email or existing_email == new_email))
+        )
         # Overwrite if slot was suspended/disabled or re-syncing the same account
-        if existing_status in ('Suspended', 'Disabled', 'Restricted', 'Not Found / Deleted') or existing_user == new_user:
+        if existing_status in ('Suspended', 'Disabled', 'Restricted', 'Not Found / Deleted') or same_account:
             profiles[i] = new_p
         else:
             # Slot is ACTIVE with a different username! Safeguard: protect active account and allocate next available ID
@@ -499,9 +621,15 @@ print('SUCCESS_MERGED')
 
     log_fn(f"[OracleSync] Merging account record, communities, and session state into remote {remote_base}...")
     try:
-        res = run_remote_python(merge_script, host=host, user=user, timeout=45)
+        res = run_remote_python(merge_script, host=host, user=user, timeout=90)
         if "SUCCESS_MERGED" in res.stdout:
-            log_fn(f"[OracleSync] SUCCESS: Account [{account_id}] (@{profile_dict.get('username')}) is now live and active on Oracle VM!")
+            cache_path = os.path.join(local_base_dir, REMOTE_PROFILES_CACHE_FILE)
+            if os.path.exists(cache_path):
+                try:
+                    os.remove(cache_path)
+                except Exception:
+                    pass
+            log_fn(f"[OracleSync] SUCCESS: Account [{target_account_id}] (@{profile_dict.get('username')}) is now live and active on Oracle VM!")
             return True
         else:
             log_fn(f"[OracleSync] Merge output note: stdout='{res.stdout.strip()}' stderr='{res.stderr.strip()}'")

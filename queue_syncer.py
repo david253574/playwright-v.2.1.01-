@@ -270,6 +270,8 @@ def sync_accounts_to_queued_jobs(queue_file="scheduled_queue.json", profiles_fil
 
                             # Remove deleted or disabled accounts
                             dead_keys = [k for k in job["active_drafts"] if k not in active_ids]
+                            if dead_keys:
+                                modified = True
                             for dk in dead_keys:
                                 del job["active_drafts"][dk]
                                 if "pool_selections" in job and dk in job["pool_selections"]:

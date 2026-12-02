@@ -22,7 +22,9 @@ STRIP_AUTOMATION_ARGS = [
 COMMON_STEALTH_ARGS = [
     "--disable-blink-features=AutomationControlled",
     "--no-first-run",
-    "--start-maximized"
+    "--start-maximized",
+    "--ignore-gpu-blocklist",
+    "--enable-features=Vulkan"
 ]
 
 BRAVE_EXTRA_ARGS = [
@@ -49,13 +51,15 @@ OPERA_EXTRA_ARGS = [
     "--no-sandbox"
 ]
 
-OPERA_MINI_USER_AGENT = "Mozilla/5.0 (Linux; Android 14; SM-G998B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36 OPR/79.0.2254.69747"
+OPERA_MINI_USER_AGENT = "Mozilla/5.0 (Linux; Android 14; SM-G998B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36 OPR/85.0.2254.73915"
 OPERA_MINI_VIEWPORT = {"width": 393, "height": 851}
 
 FIREFOX_USER_PREFS = {
     "dom.webdriver.enabled": False,
     "useAutomationExtension": False,
-    "privacy.resistFingerprinting": False
+    "privacy.resistFingerprinting": False,
+    "gfx.webrender.program-cache": False,
+    "browser.cache.disk.smart_size.enabled": False
 }
 
 FIREFOX_STEALTH_JS = """
@@ -84,19 +88,28 @@ if os.name == "nt":
             os.path.expandvars(r"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\Application\brave.exe")
         ],
         "firefox": [
+            os.path.expandvars(r"%LOCALAPPDATA%\ms-playwright\firefox-1522\firefox\firefox.exe"),
             r"C:\Program Files\Mozilla Firefox\firefox.exe",
             r"C:\Program Files (x86)\Mozilla Firefox\firefox.exe"
         ],
         "opera": [
+            os.path.expandvars(r"%LOCALAPPDATA%\Programs\Opera\opera.exe"),
             os.path.expandvars(r"%LOCALAPPDATA%\Programs\Opera\launcher.exe"),
+            r"C:\Program Files\Opera\opera.exe",
             r"C:\Program Files\Opera\launcher.exe"
         ],
         "opera_mini": [
+            os.path.expandvars(r"%LOCALAPPDATA%\Programs\Opera\opera.exe"),
             os.path.expandvars(r"%LOCALAPPDATA%\Programs\Opera\launcher.exe"),
+            r"C:\Program Files\Opera\opera.exe",
+            r"C:\Program Files\Opera\launcher.exe",
             r"C:\Program Files\Google\Chrome\Application\chrome.exe"
         ],
         "camoufox": [],
-        "webkit": []
+        "webkit": [
+            os.path.expandvars(r"%LOCALAPPDATA%\ms-playwright\webkit-2370\Playwright.exe"),
+            os.path.expandvars(r"%LOCALAPPDATA%\ms-playwright\webkit-2287\Playwright.exe")
+        ]
     }
 else:
     CANDIDATE_PATHS = {
@@ -172,8 +185,19 @@ def get_display_env() -> Dict[str, str]:
     return env
 
 def setup_display_env():
-    """Configures hardware display :0 with user Xauthority on the current process."""
+    """Configures hardware display :0 with user Xauthority on Linux or switches to interactive WinSta0\\Default desktop on Windows."""
     if os.name == "nt":
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            h_winsta = user32.OpenWindowStationW("WinSta0", False, 0x0100)
+            if h_winsta:
+                user32.SetProcessWindowStation(h_winsta)
+            h_desk = user32.OpenDesktopW("Default", 0, False, 0x0100)
+            if h_desk:
+                user32.SetThreadDesktop(h_desk)
+        except Exception:
+            pass
         return
     target_env = get_display_env()
     for k, v in target_env.items():
@@ -181,24 +205,45 @@ def setup_display_env():
             os.environ[k] = v
 
 def raise_browser_window(engine: str):
-    """Brings the newly launched browser window to the foreground on Display :0."""
-    if os.name == "nt":
-        return
-    try:
-        keywords = {
-            "camoufox": ["Camoufox", "Firefox", "Nightly"],
-            "firefox": ["Nightly", "Firefox"],
-            "opera": ["Opera"],
-            "opera_mini": ["Opera"],
-            "chrome": ["Chrome", "Chromium"],
-            "brave": ["Brave"],
-            "msedge": ["Edge"],
-            "webkit": ["MiniBrowser", "WebKit", "Playwright"],
-            "safari_mobile": ["MiniBrowser", "WebKit", "Playwright"],
-            "chrome_mobile": ["Chrome", "Chromium"]
-        }.get(engine.lower().strip(), [engine])
+    """Brings the newly launched browser window to the foreground."""
+    keywords = {
+        "camoufox": ["Camoufox", "Firefox", "Nightly"],
+        "firefox": ["Nightly", "Firefox"],
+        "opera": ["Opera"],
+        "opera_mini": ["Opera"],
+        "chrome": ["Chrome", "Chromium"],
+        "brave": ["Brave"],
+        "msedge": ["Edge"],
+        "webkit": ["MiniBrowser", "WebKit", "Playwright"],
+        "safari_mobile": ["MiniBrowser", "WebKit", "Playwright"],
+        "chrome_mobile": ["Chrome", "Chromium"],
+        "discord": ["Discord", "Chromium"]
+    }.get(engine.lower().strip(), [engine])
 
-        time.sleep(1.2)
+    time.sleep(1.2)
+    if os.name == "nt":
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            def enum_proc(hwnd, _):
+                if not user32.IsWindowVisible(hwnd):
+                    return True
+                length = user32.GetWindowTextLengthW(hwnd)
+                if length > 0:
+                    buff = ctypes.create_unicode_buffer(length + 1)
+                    user32.GetWindowTextW(hwnd, buff, length + 1)
+                    txt = buff.value.lower()
+                    if any(k.lower() in txt for k in keywords):
+                        user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+                        user32.SetForegroundWindow(hwnd)
+                return True
+            WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+            user32.EnumWindows(WNDENUMPROC(enum_proc), 0)
+        except Exception:
+            pass
+        return
+
+    try:
         env = get_display_env()
         for kw in keywords:
             res = subprocess.run(["wmctrl", "-a", kw], env=env, capture_output=True, timeout=2)
@@ -212,24 +257,43 @@ def cleanup_profile_locks(profile_dir: str):
     if not profile_dir or not os.path.exists(profile_dir):
         return
     abs_dir = os.path.abspath(profile_dir)
+    if os.name == "nt":
+        try:
+            escaped_dir = abs_dir.replace("\\", "\\\\")
+            cmd = f'wmic process where "CommandLine like \'%{escaped_dir}%\'" get ProcessId'
+            out = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=5)
+            for line in out.stdout.splitlines():
+                line = line.strip()
+                if line.isdigit() and int(line) != os.getpid():
+                    subprocess.run(f"taskkill /F /T /PID {line}", shell=True, capture_output=True)
+        except Exception:
+            pass
+    else:
+        try:
+            subprocess.run(f"pkill -9 -f '{abs_dir}'", shell=True, capture_output=True, timeout=2)
+        except Exception:
+            pass
     try:
-        subprocess.run(f"pkill -9 -f 'user-data-dir={abs_dir}'", shell=True, capture_output=True, timeout=2)
+        for item in os.listdir(profile_dir):
+            if item.startswith("Singleton") or item.endswith(".lock") or item == "lockfile" or item == "parent.lock":
+                fp = os.path.join(profile_dir, item)
+                try:
+                    if os.path.islink(fp) or os.path.isfile(fp):
+                        os.unlink(fp)
+                    elif os.path.isdir(fp):
+                        shutil.rmtree(fp, ignore_errors=True)
+                except Exception:
+                    pass
     except Exception:
         pass
-    for item in os.listdir(profile_dir):
-        if item.startswith("Singleton") or item.endswith(".lock") or item == "lockfile":
-            fp = os.path.join(profile_dir, item)
-            try:
-                if os.path.islink(fp) or os.path.isfile(fp):
-                    os.unlink(fp)
-                elif os.path.isdir(fp):
-                    shutil.rmtree(fp, ignore_errors=True)
-            except Exception:
-                pass
 
 def find_browser_binary(engine: str) -> Optional[str]:
     """Finds the actual executable path for a given browser engine on the system."""
     engine = engine.lower().strip()
+    if engine == "safari_mobile":
+        engine = "webkit"
+    elif engine == "chrome_mobile":
+        engine = "chrome"
     if engine == "camoufox":
         try:
             import camoufox.pkgman as pm
@@ -392,13 +456,13 @@ def get_launch_kwargs(
         if "--start-maximized" in args:
             args.remove("--start-maximized")
         args.append("--window-size=430,900")
-        kwargs["user_agent"] = "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36"
+        kwargs["user_agent"] = "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36"
         kwargs["viewport"] = {"width": 412, "height": 839}
         kwargs["device_scale_factor"] = 2.625
         kwargs["is_mobile"] = True
         kwargs["has_touch"] = True
         kwargs["no_viewport"] = False
-    elif resolved_engine == "opera":
+    elif resolved_engine == "opera" and os.name != "nt":
         kwargs["user_agent"] = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36 OPR/114.0.0.0"
 
     kwargs["env"] = get_display_env()
@@ -623,13 +687,28 @@ def launch_browser_context(
             try:
                 context = pw_driver.chromium.launch_persistent_context(**kwargs)
             except Exception as e_launch:
-                if os.name == "nt" and kwargs.get("channel") == "chrome":
+                err_text = str(e_launch)
+                is_session_conflict = any(k in err_text for k in ["Opening in existing browser session", "already in use", "Target page, context or browser has been closed"])
+                
+                if user_data_dir:
+                    cleanup_profile_locks(user_data_dir)
+
+                if os.name == "nt" and (is_session_conflict or kwargs.get("channel") == "chrome" or kwargs.get("executable_path")):
+                    log_fn(f"[BrowserManager] Notice: Chrome instance conflict detected ({err_text[:120]}). Initiating resilient isolated fallback...")
+                    # Fallback 1: Try Microsoft Edge if installed
                     try:
-                        kwargs["channel"] = "msedge"
-                        context = pw_driver.chromium.launch_persistent_context(**kwargs)
+                        kw_edge = dict(kwargs)
+                        kw_edge.pop("executable_path", None)
+                        kw_edge["channel"] = "msedge"
+                        context = pw_driver.chromium.launch_persistent_context(**kw_edge)
+                        resolved_eng = "msedge"
                     except Exception:
-                        kwargs.pop("channel", None)
-                        context = pw_driver.chromium.launch_persistent_context(**kwargs)
+                        # Fallback 2: Pure Playwright bundled Chromium (completely isolated from desktop browsers)
+                        kw_bundled = dict(kwargs)
+                        kw_bundled.pop("executable_path", None)
+                        kw_bundled.pop("channel", None)
+                        context = pw_driver.chromium.launch_persistent_context(**kw_bundled)
+                        resolved_eng = "chrome"
                 elif os.name == "nt" and kwargs.get("executable_path") and not os.path.exists(str(kwargs.get("executable_path"))):
                     kwargs.pop("executable_path", None)
                     kwargs["channel"] = "chrome"
@@ -640,9 +719,43 @@ def launch_browser_context(
             # Bring browser window to the foreground on display :0
             raise_browser_window(resolved_eng)
 
-            # Apply stealth init script
+            # Apply native CDP platform/touch emulation for mobile Chromium profiles
+            if resolved_eng in ("chrome_mobile", "opera_mini"):
+                mobile_ua = kwargs.get("user_agent") or OPERA_MINI_USER_AGENT
+                def _apply_mobile_cdp(pg):
+                    try:
+                        cdp = context.new_cdp_session(pg)
+                        cdp.send("Emulation.setUserAgentOverride", {
+                            "userAgent": mobile_ua,
+                            "platform": "Linux armv8l",
+                            "userAgentMetadata": {
+                                "brands": [
+                                    {"brand": "Chromium", "version": "133"},
+                                    {"brand": "Not(A:Brand", "version": "24"},
+                                    {"brand": "Google Chrome", "version": "133"},
+                                ],
+                                "fullVersionList": [
+                                    {"brand": "Chromium", "version": "133.0.6943.137"},
+                                    {"brand": "Not(A:Brand", "version": "24.0.0.0"},
+                                    {"brand": "Google Chrome", "version": "133.0.6943.137"},
+                                ],
+                                "platform": "Android",
+                                "platformVersion": "14.0.0",
+                                "architecture": "",
+                                "model": "Pixel 7",
+                                "mobile": True,
+                            },
+                        })
+                        cdp.send("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 5})
+                    except Exception:
+                        pass
+                for pg in list(context.pages):
+                    _apply_mobile_cdp(pg)
+                context.on("page", _apply_mobile_cdp)
+
+            # Apply stealth init script matching the resolved engine
             from stealth_config import apply_stealth_to_context
-            apply_stealth_to_context(context)
+            apply_stealth_to_context(context, engine=resolved_eng)
 
             if owns_pw:
                 orig_close = context.close

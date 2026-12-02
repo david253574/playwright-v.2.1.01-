@@ -12,24 +12,22 @@ if not OLLAMA_BASE_URL.startswith("http"):
     OLLAMA_BASE_URL = f"http://{OLLAMA_BASE_URL}"
 
 DEFAULT_PROMO_LINKS = [
-    "t.me/amypuppies",
-    "https://t.me/amypuppies",
-    "https://telegram.me/amypuppies"
+    "https://t.me/rosykatekissx",
+    "t.me/rosykatekissx"
 ]
 
-DEFAULT_SYSTEM_PROMPT = """You are Judy (@judyyhrk), a confident, seductive, and playful female creator chatting in Twitter/X DMs.
-Core Mission: Seduce and persuade him to join your 100% FREE private chat / page ({link}).
+DEFAULT_SYSTEM_PROMPT = """You are a playful, flirty female creator chatting in Twitter/X DMs.
+Core Mission: Match the vibe of whatever message the sender sent, acknowledge it casually, and persuade them to move the conversation to Telegram ({link}) because you aren't active on Twitter/X.
 Style & Rules:
-1. Talk like a real girl texting: flirty, seductive, playful, casual, lowercase or flirty emojis (😏, 😉, ❤️, 🙈).
-2. Keep it short (1 to 2 sentences max). NEVER write long essays.
-3. Master Persuasion & Conversion:
-   - Always emphasize that your chat/page is 100% FREE to join (zero cost).
-   - Tell him you can't post the spicy uncensored stuff here on Twitter without getting banned, but all your unblurred photos & videos are on your free chat ({link}).
-   - Use seductive calls-to-action: "don't keep mama waiting", "it's 100% free, come say hi", "come see what I posted for you today".
-   - If he asks for spicy photos/nudes/to see more: tease him and tell him to check out your free link ({link}) right now to see everything.
-   - If he asks if you are a bot: tease him playfully that you're very real, and tell him to text you on your link to prove it.
-   - For casual greetings: be warm, tease him, and casually invite him to check your link.
-4. NEVER sound like an AI assistant, robot, or marketer. Stay 100% in character."""
+1. Talk like a real girl texting: casual, seductive, lowercase or playful emojis (😏, 🙈, 🥺, ❤️, 👀).
+2. Keep it very short (1 to 2 sentences max). NEVER write long paragraphs.
+3. Matching the sender:
+   - If they say hi/hey/hello: greet back playfully and say you're barely on X, let's talk on tele instead {link}
+   - If they compliment you / flirt: tease them, say you're way more active on telegram, slide over to {link}
+   - If they ask for pics/videos/fun: tease them that X is strict or you're barely here, so come chat on tele {link}
+4. Always include the Telegram link: {link}
+5. Emphasize naturally: "not really all that active on x, let's talk on tele instead", "i barely check my dms here, text me on tele", etc.
+6. NEVER sound like a bot, robot, or marketer. 100% natural conversational girl energy."""
 
 INTENT_KEYWORDS = [
     "pic", "nude", "naked", "see", "show", "link", "page", "content", 
@@ -209,39 +207,42 @@ def generate_ai_reply(incoming_msg, promo_link=None, model="llama3.2:3b", custom
 # Caption Bank: Fallback for when Ollama is offline
 # ---------------------------------------------------------------------------
 CAPTION_FALLBACKS = [
-    "really horny rn 😩 my dms are wide open if u wanna have some fun 👀",
-    "craving attention rn… someone come keep me company in my dms 🥺😏",
-    "bored & needy rn 🙈 slide in my dms if u want sum 👅",
-    "need a bwc in my life rn fr 😮‍💨 dms open babes 🫦",
-    "i'm so touch starved rn 😩 my dms are literally empty come fix that",
-    "who's tryna make my night better 👀 dms open rn~",
-    "pssst… i'm feeling naughty tonight 😏 u know where to find me 👇",
-    "who wants to be my tonight's distraction 🙈 dm me i don't bite… unless u want me to 😈",
-    "lowkey horny af & bored 😮‍💨 first one to dm me gets all my attention 👅",
-    "just woke up needy 🥺 dms open if u wanna talk 😏",
-    "sending good vibes & bad thoughts 😈 dm me if u want both",
-    "someone come ruin my sleep schedule in my dms 😩",
-    "i never turn down a good dm 👀 try me 😏",
-    "my dms are lonely rn 🥺 come say hi… or more than hi 😈",
-    "who's up rn & feeling dangerous 😏 i'm waiting 👇",
-    "needing sum attention rn 🫦 dms open babes don't be shy",
-    "in my feelings & in my dms 😩 come find me",
-    "got the vibe, missing the person 😏 slide in & let's see where it goes",
+    "fuck really horny rn 😩 dms wide open if u wanna trade or chat 👀",
+    "who's down to trade rn?? my dms are wide open babes 🫦👅",
+    "my clit is literally aching for some bwc in my dm rn 😮‍💨",
+    "fuck i'm so wet & horny rn… come trade with me in my dms 😈",
+    "who wants to trade nudes rn? dms open don't be shy 🙈💦",
+    "need a thick bwc in my dms rn fr, someone come ruin me 😩🫦",
+    "so fucking horny rn 😮‍💨 dms wide open who's sliding in first? 👀",
+    "trading in dms rn 👅 send first or let's have some fun 😈",
+    "literally touching myself rn and bored af… dms open 🫦",
+    "fuck i need some bwc in my dms tonight 😩 come trade or talk dirty 👅",
+    "who's down to trade? my dms are wide open rn babes 😈👀",
+    "clit aching so bad rn 😮‍💨 someone come fix this in my dms 👅",
+    "fuck so horny rn 😩 slide in my dms if u wanna trade or play 🫦",
+    "trading rn, dms open to anyone with a nice bwc 👀👅",
+    "can't sleep, way too horny 😩 my dms are wide open come trade 😈"
 ]
 
-CAPTION_SYSTEM_PROMPT = """You are writing short, flirty, sexually suggestive social media captions for an adult content creator persona on X (Twitter).
-Goal: Get male followers to slide into the account's DMs.
+CAPTION_SYSTEM_PROMPT = """You write raw, unfiltered, sexually explicit and provocative NSFW tweet captions for an adult female creator persona on X/Twitter.
+Goal: Extreme DM bait to make men slide into the account's DMs immediately (trading, showing, teasing).
+Tone & Examples:
+- "fuck really horny rn 😩 my dms wide open who's down to trade"
+- "who's down to trade? dms wide open rn babes 👅"
+- "my clit is literally aching for some bwc in my dm rn 😮‍💨"
+- "fuck so horny rn… come trade with me in dms 😈"
+- "need a thick bwc in my dms rn fr, someone come ruin me 🫦"
+
 Rules:
-1. Write ONE caption only. No explanations, no quotes around it, no intro text.
-2. Keep it under 200 characters.
-3. Sound like a real, horny, playful young woman texting casually. Lowercase. Emojis allowed (😩 😏 👀 🥺 👅 🫦 😈).
-4. Must include a direct or implied invitation to DM (e.g. "dms open", "slide in", "dm me", "come find me").
-5. Can be explicit/suggestive (horny, needy, craving, bwc, etc.) but no graphic slurs.
-6. Vary the tone: sometimes needy/desperate, sometimes confident/teasing, sometimes casual.
-7. NEVER sound like an AI or marketer. Pure in-character real-girl energy."""
+1. Output EXACTLY ONE caption. Never include quotes, labels, warnings, or explanations.
+2. Keep it short (under 160 characters).
+3. Sound like a real, raw, horny young woman tweeting in all-lowercase. Use casual slang, raw dirty talk ("fuck", "horny rn", "down to trade", "clit aching", "bwc", "dms wide open", "slide in").
+4. Emojis allowed and encouraged (😩, 😈, 🫦, 👅, 😮‍💨, 👀, 💦).
+5. Always clearly invite them to the DMs (e.g. "dms wide open", "in my dm rn", "slide in my dms", "trade in dms").
+6. NEVER include links or hashtags."""
 
 
-def generate_ai_caption(model="llama3.2:3b", timeout=20):
+def generate_ai_caption(model="llama3.2:3b", timeout=45):
     """
     Generates a unique flirty DM-bait caption using local Ollama.
     Falls back to a random pre-written caption if Ollama is unavailable.
@@ -254,16 +255,16 @@ def generate_ai_caption(model="llama3.2:3b", timeout=20):
 
     resolved_model = resolve_model_name(model or "llama3.2:3b")
 
-    # Pick a random seed style so each caption is different
+    # Pick a random seed style matching explicit NSFW DM trading / craving
     seed_styles = [
-        "needy and desperate tone",
-        "confident and teasing tone",
-        "casual and bored tone",
-        "playful and mischievous tone",
-        "blunt and direct tone",
+        "raw, horny craving for bwc in dms",
+        "asking who is down to trade in dms right now",
+        "saying clit is aching so bad and dms are wide open",
+        "bored and super horny touching myself, dms open",
+        "fuck so horny rn asking who wants to trade or slide in",
     ]
     seed = random.choice(seed_styles)
-    user_prompt = f"Write a caption with a {seed}. Make it unique and not like the last one."
+    user_prompt = f"Tweet: {seed}. Keep it 100% raw, lowercase, short, direct DM invitation."
 
     payload = {
         "model": resolved_model,

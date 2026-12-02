@@ -2358,9 +2358,31 @@ def run_worker():
                                         
                                     to_post = random.sample(eligible_pool, min(2, len(eligible_pool)))
                                     
-                                    initial_draft = active_drafts.get(p_id, "")
-                                    if not initial_draft and bulk_json_drafts:
-                                        initial_draft = random.choice(bulk_json_drafts)
+                                    # --- RECURRING VAULT RUN: Always use AI caption, never use saved drafts ---
+                                    initial_draft = ""
+                                    try:
+                                        from ai_responder import generate_ai_caption
+                                        ai_cap = generate_ai_caption()
+                                        if ai_cap:
+                                            import re
+                                            ai_cap = re.sub(r'https?://\S+', '', ai_cap).strip()
+                                            log(f"[{p_id}] Vault Run — AI caption generated: {repr(ai_cap)}")
+                                            initial_draft = ai_cap
+                                        else:
+                                            log(f"[{p_id}] AI caption empty, falling back to vault draft.")
+                                            initial_draft = active_drafts.get(p_id, "")
+                                            if not initial_draft and bulk_json_drafts:
+                                                initial_draft = random.choice(bulk_json_drafts)
+                                    except Exception as _cap_err:
+                                        log(f"[{p_id}] AI caption error: {_cap_err}. Using vault draft.")
+                                        initial_draft = active_drafts.get(p_id, "")
+                                        if not initial_draft and bulk_json_drafts:
+                                            initial_draft = random.choice(bulk_json_drafts)
+                                    
+                                    # Ensure Recurring Vault Run never contains links
+                                    if not job.get("multi_links") and not job.get("clean_links") and job.get("job_type") != "individual_promo":
+                                        import re
+                                        initial_draft = re.sub(r'https?://\S+', '', initial_draft).strip()
                                     initial_comment = active_comments.get(p_id, "")
                                     if not initial_comment:
                                         import string
@@ -2391,7 +2413,20 @@ def run_worker():
                                         
                                         log(f"Posting to '{comm_name}' (Community #{i+1} - Unique Content Ensured)...")
                                         
-                                        clean_mode = bool(job.get("clean_links", False))
+                                        # Recurring Vault Run: ALWAYS clean (no tracking links), use AI caption per community
+                                        is_amy_only_job = bool(job.get("amy_only", False))
+                                        clean_mode = True  # Vault Run never appends tracking links regardless of settings
+                                        
+                                        # Generate a fresh AI caption per community post (all vault run accounts)
+                                        try:
+                                            from ai_responder import generate_ai_caption
+                                            ai_cap = generate_ai_caption()
+                                            if ai_cap:
+                                                log(f"[{p_id}] Vault Run — per-community AI caption: {repr(ai_cap)}")
+                                                current_text = ai_cap
+                                        except Exception as _cap_err:
+                                            log(f"[{p_id}] AI caption error (keeping draft text): {_cap_err}")
+                                        
                                         success = process_profile(prof_data, current_text, current_media, target_url, current_comment, target_community_name=comm_name, pin_to_profile=(should_pin and i == 0), clean_links=clean_mode)
                                         if success:
                                             record_community_post(p_id, target_url)

@@ -420,10 +420,13 @@ def safe_type_input(page, locator, text_value):
         # Clear field completely
         page.keyboard.press("Control+A")
         page.keyboard.press("Backspace")
-        time.sleep(0.1)
-        # Type sequential characters with human-like latency
-        locator.press_sequentially(str(text_value), delay=random.randint(25, 55))
-        time.sleep(0.2)
+        time.sleep(random.uniform(0.12, 0.25))
+        # Type sequential characters with human-like latency and jitter
+        for char_idx, char in enumerate(str(text_value)):
+            locator.press_sequentially(char, delay=random.randint(75, 175))
+            if char in " .-_@" or (char_idx > 0 and char_idx % 4 == 0 and random.random() < 0.2):
+                time.sleep(random.uniform(0.1, 0.28))
+        time.sleep(random.uniform(0.25, 0.45))
         # Verify typed value; if not matching, force React native value setter
         cur_val = ""
         try: cur_val = locator.input_value()

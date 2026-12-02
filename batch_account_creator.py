@@ -378,6 +378,7 @@ class BatchAccountRunner:
                         self.log("No further eligible aliases to provision. Stopping batch run.")
                         break
 
+                    prev_master_ts = multi_sched.masters.get(chosen_master, {}).get("last_used_timestamp", 0)
                     multi_sched.reserve_alias_for_creation(chosen_alias, chosen_master)
                     target_alias = chosen_alias
                     active_base_email = chosen_master
@@ -404,6 +405,7 @@ class BatchAccountRunner:
                     self._save_state()
 
                 created_profile = None
+                ever_reached_code = False
 
                 for attempt in range(1, max_retries + 1):
                     if self.stop_requested.is_set() or os.path.exists("batch_creator.stop"):
@@ -501,7 +503,7 @@ class BatchAccountRunner:
                             custom_avatar=avatar_file,
                             auto_vault=use_vault,
                             use_herosms_fallback=False,
-                            use_cdp=False,
+                            use_cdp=(current_engine in ["chrome", "google-chrome"]),
                             browser_engine=current_engine,
                             incognito=incognito,
                             log_fn=self.log
@@ -525,6 +527,8 @@ class BatchAccountRunner:
                                 break
 
                             # If waiting for verification code
+                            if session.status == "awaiting_code" or getattr(session, "reached_code_screen", False):
+                                ever_reached_code = True
                             if session.status == "awaiting_code":
                                 with self.state_lock:
                                     self.state["current_phase"] = "awaiting_code"
@@ -578,6 +582,9 @@ class BatchAccountRunner:
                             if session.thread.is_alive():
                                 session.cancel()
                                 session.thread.join(timeout=5)
+
+                        if getattr(session, "reached_code_screen", False) or session.status == "awaiting_code":
+                            ever_reached_code = True
 
                         if session.status == "success":
                             created_profile = session.result_profile
@@ -709,8 +716,21 @@ class BatchAccountRunner:
                 if multi_sched and chosen_master and target_alias:
                     if created_profile:
                         multi_sched.record_alias_outcome(target_alias, chosen_master, success=True)
+                    elif not ever_reached_code:
+                        # No verification email was ever sent (e.g. blocked at begin_login); preserve alias and master cooldown
+                        try:
+                            m_entry = multi_sched.masters.get(chosen_master, {})
+                            m_entry["last_used_timestamp"] = prev_master_ts if 'prev_master_ts' in locals() else 0
+                            pend = m_entry.setdefault("pending_aliases", [])
+                            if target_alias not in pend:
+                                pend.append(target_alias)
+                            multi_sched.save_state()
+                            self.log(f"[Multi-Master Queue] Preserved '{target_alias}' and restored cooldown for '{chosen_master}' (no verification email was dispatched).")
+                        except Exception:
+                            pass
                     else:
-                        multi_sched.record_alias_outcome(target_alias, chosen_master, success=False, error_msg="Batch creation attempt failed")
+                        err_summary = session.error_message if ('session' in locals() and getattr(session, 'error_message', None)) else "Batch creation attempt failed"
+                        multi_sched.record_alias_outcome(target_alias, chosen_master, success=False, error_msg=err_summary)
 
                 self.active_session = None
 

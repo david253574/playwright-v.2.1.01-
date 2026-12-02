@@ -3252,8 +3252,8 @@ if page in ["Publish Dashboard", "Content Framework"]:
                         st.session_state.sync_auth_failed.remove(current_profile["id"])
                         
                     time.sleep(2)
-        if "pool_selections" not in st.session_state:
-            st.session_state.pool_selections = {}
+        if "pool_selections" not in st.session_state or not st.session_state.pool_selections:
+            st.session_state.pool_selections = load_community_assignments()
 
         if not communities_cache:
             st.info("No communities synced yet. Please run the Sync tool to build your interface.")
@@ -4473,8 +4473,8 @@ if page in ["Publish Dashboard", "Content Framework"]:
                 schedule_teasers = False
 
             elif "Recurring" in exec_mode:
-                st.write("### Recurring Settings (Amy Profiles Only)")
-                st.info("In **Recurring Vault Mode**, the system exclusively selects and posts to profiles with the name **Amy** (e.g. `@amy_*` or Display Name *Amy*). Other profiles are automatically excluded.")
+                st.write("### Recurring Settings (No Links / Organic Ollama DM-Bait)")
+                st.info("In **Recurring Vault Mode**, participating accounts automatically post flirty DM-bait captions generated dynamically by Ollama with **strictly no links attached**.")
                 
                 col_rec1, col_rec2, col_rec3 = st.columns(3)
                 with col_rec1:
@@ -4901,7 +4901,8 @@ if page in ["Publish Dashboard", "Content Framework"]:
             # --- PHASE 3: SEQUENTIAL EXECUTION (Index-Based Distribution) ---
             if publish_triggered:
                 all_keys = list(communities_cache.keys())
-                pool_selections = {k: st.session_state.pool_selections.get(k, []) for k in all_keys}
+                loaded_assignments = load_community_assignments()
+                pool_selections = {k: (st.session_state.pool_selections.get(k) or loaded_assignments.get(k) or []) for k in all_keys}
                 scheduled_datetime = datetime.datetime.combine(schedule_date, schedule_time)
                 now = datetime.datetime.now()
                 
@@ -5041,6 +5042,7 @@ if page in ["Publish Dashboard", "Content Framework"]:
                     vault_file = "multilink_vault_drafts.json" if exec_mode == "Recurring Promo Vault Run (Multi-Link Auto-Poster)" else ("promo_vault_drafts.json" if is_individual_promo else "saved_drafts.json")
                     media_dir = "promo_vault_media" if is_individual_promo else "image_vault"
                     
+                    vault_payloads = []
                     if os.path.exists(vault_file):
                         try:
                             with open(vault_file, "r") as f:
@@ -5048,6 +5050,17 @@ if page in ["Publish Dashboard", "Content Framework"]:
                                 vault_payloads = list(data.values()) if isinstance(data, dict) else data
                         except: pass
                     
+                    # For Recurring Vault Run (Auto-Poster), captions are generated dynamically via Ollama.
+                    # If saved_drafts.json is empty or not yet created, auto-populate from ai_responder caption bank.
+                    if not vault_payloads and exec_mode == "Recurring Vault Run (Auto-Poster)":
+                        try:
+                            from ai_responder import CAPTION_FALLBACKS
+                            vault_payloads = [{"message": c, "comments": ""} for c in CAPTION_FALLBACKS]
+                            with open(vault_file, "w") as f:
+                                json.dump({f"draft_{idx+1}": p for idx, p in enumerate(vault_payloads)}, f, indent=4)
+                        except Exception:
+                            vault_payloads = [{"message": "dms wide open if u wanna trade or chat", "comments": ""}]
+
                     if not vault_payloads:
                         st.error(f"Your Vault ({vault_file}) is empty! Please save some drafts to the Vault first before running.")
                     else:
@@ -5073,16 +5086,13 @@ if page in ["Publish Dashboard", "Content Framework"]:
                         if not vault_media_pool and os.path.exists(media_dir):
                             vault_media_pool = [f for f in os.listdir(media_dir) if os.path.isfile(os.path.join(media_dir, f))]
 
-                        is_amy_only_run = (exec_mode == "Recurring Vault Run (Auto-Poster)")
-                        if is_amy_only_run:
-                            import female_profile_vault
-                            eligible_amy_keys = [
-                                p_id for p_id in all_keys
-                                if pool_selections.get(p_id) and female_profile_vault.is_amy_profile(next((p for p in profiles_data if p.get("id") == p_id), None))
-                            ]
-                            if not eligible_amy_keys:
-                                st.error("No active profiles with the name 'Amy' (e.g. '@amy_*' or Display Name 'Amy') have communities selected in the Pool. Please select communities for your Amy account(s) before running.")
-                                st.stop()
+                        is_organic_vault_run = (exec_mode == "Recurring Vault Run (Auto-Poster)")
+                        is_amy_only_run = False
+
+                        eligible_accounts = [p_id for p_id in all_keys if pool_selections.get(p_id)]
+                        if not eligible_accounts:
+                            st.error("No accounts have assigned communities in the Pool. Please select at least one community for your accounts in the Account-Specific Content Router above.")
+                            st.stop()
 
                         for i in range(run_count):
                             job_dt = scheduled_datetime + datetime.timedelta(hours=interval_hours * i, minutes=interval_minutes * i)
@@ -5107,31 +5117,22 @@ if page in ["Publish Dashboard", "Content Framework"]:
                             for p_id in all_keys:
                                 if not pool_selections.get(p_id): continue
                                 
-                                # Multi-Link Reshuffler posts to ALL profiles (any profile type)
-                                # Recurring Vault Run (Amy-Only) restricts to Amy profiles only
-                                # All other modes exclude Amy profiles (reserved for Amy-Only run)
                                 import female_profile_vault
                                 p_prof = next((p for p in profiles_data if p.get("id") == p_id), None)
-                                if is_multi_link_promo:
-                                    pass  # Allow any profile in Multi-Link Reshuffler mode
-                                elif is_amy_only_run:
-                                    if not female_profile_vault.is_amy_profile(p_prof):
-                                        continue
-                                else:
-                                    if female_profile_vault.is_amy_profile(p_prof):
-                                        continue
                                 
                                 choice = shuffled_vault[vault_cursor % len(shuffled_vault)]
                                 vault_cursor += 1
                                 raw_msg = choice.get("message", "")
-                                if is_amy_only_run:
-                                    # Recurring Vault Run: use AI-generated DM-bait caption (no links)
+                                if is_organic_vault_run:
+                                    # Recurring Vault Run: use AI-generated DM-bait caption (strictly NO links)
                                     try:
                                         from ai_responder import generate_ai_caption
                                         ai_cap = generate_ai_caption()
                                         final_msg = ai_cap if ai_cap else raw_msg
                                     except Exception:
                                         final_msg = raw_msg
+                                    import re
+                                    final_msg = re.sub(r'https?://\S+', '', final_msg).strip()
                                 elif is_multi_link_promo and multi_promo_links:
                                     assigned_link = shuffled_links[link_cursor % len(shuffled_links)]
                                     link_cursor += 1
@@ -5293,8 +5294,8 @@ if page in ["Publish Dashboard", "Content Framework"]:
                             teas_text = f"{teaser_count} Organic Teasers ({teaser_media_pct}% Media)" if schedule_teasers else ""
                             multi_text = f" across {len(multi_promo_links)} reshuffled clean links" if is_multi_link_promo else ""
                             st.success(f"Queued {run_count} Primary Promo post(s){multi_text} (Auto-Pin: {auto_pin_post}), {req_text}{teas_text} starting from {scheduled_datetime.strftime('%Y-%m-%d %H:%M:%S')}.")
-                        elif is_amy_only_run:
-                            st.success(f"Queued {run_count} Recurring Vault runs (Amy Profiles Only) starting from {scheduled_datetime.strftime('%Y-%m-%d %H:%M:%S')}.")
+                        elif is_organic_vault_run:
+                            st.success(f"Queued {run_count} Recurring Vault run(s) with pure Ollama captions (No links) starting from {scheduled_datetime.strftime('%Y-%m-%d %H:%M:%S')}.")
                         else:
                             st.success(f"Queued {run_count} recurring jobs starting from {scheduled_datetime.strftime('%Y-%m-%d %H:%M:%S')}.")
                         st.info("Please make sure the background worker is running. (Run `./start_worker.sh` in your terminal)")
@@ -7239,7 +7240,8 @@ if page == "Account Creator":
     st.header(":material/person_add: Account Onboarding & Provisioning")
     st.write("Provision new accounts via automated SMS rental, email aliases with interactive verification, or directly authenticate existing accounts using credentials and 2FA Authenticator codes.")
     
-    tab_cred, tab_auto, tab_direct_email, tab_email, tab_multimaster, tab_batch = st.tabs([
+    tab_discord, tab_cred, tab_auto, tab_direct_email, tab_email, tab_multimaster, tab_batch = st.tabs([
+        ":material/chat: Discord Unify-X Outlook Creator",
         ":material/key: Direct Credential Login (Username / 2FA TOTP)",
         ":material/smart_toy: Auto-Create via HeroSMS",
         ":material/mark_email_unread: Direct Email Creator (Manual Code Entry)",
@@ -7247,6 +7249,296 @@ if page == "Account Creator":
         ":material/upload_file: Multi-Master Alias Queue (.txt)",
         ":material/timer: Paced Batch Creator (Hourly Automation)"
     ])
+
+    with tab_discord:
+        st.subheader(":material/chat: Discord Unify-X Automated Account Creator")
+        st.write("Provision X accounts automatically using disposable Outlook mailboxes and verification codes provided by the Unify - X Discord bot, with multi-browser cooldown rotation. **Accounts created here automatically skip Chat PIN / Passcode setup and are pushed directly to the Oracle VM.**")
+
+        if "discord_ui_version" not in st.session_state:
+            st.session_state.discord_ui_version = 0
+        if "discord_creator_acc_id" not in st.session_state:
+            st.session_state.discord_creator_acc_id = account_creator.get_next_account_id()
+        if "discord_creator_blueprint" not in st.session_state:
+            st.session_state.discord_creator_blueprint = account_creator.generate_random_profile()
+
+        dbp = st.session_state.get("discord_creator_blueprint") or account_creator.generate_random_profile()
+        target_acc_id_val = st.session_state.get("discord_creator_acc_id") or account_creator.get_next_account_id()
+
+        col_d1, col_d2 = st.columns([0.52, 0.48])
+
+        with col_d1:
+            st.subheader("Profile Blueprint Settings")
+            target_discord_id = st.text_input(
+                "Profile ID",
+                value=target_acc_id_val,
+                help="Identifier used in profiles.json and user_data directory.",
+                key=f"input_discord_acc_id_{st.session_state.discord_ui_version}"
+            )
+
+            c_dn1, c_dn2 = st.columns(2)
+            target_discord_name = c_dn1.text_input(
+                "Full Name",
+                value=dbp.get("name", "Jessica Miller"),
+                key=f"discord_creator_name_input_{st.session_state.discord_ui_version}"
+            )
+            target_discord_user = c_dn2.text_input(
+                "Desired Handle / Username",
+                value=dbp.get("username", "jessica_m102"),
+                key=f"discord_creator_user_input_{st.session_state.discord_ui_version}"
+            )
+
+            target_discord_pwd = st.text_input(
+                "Password",
+                value="07058478793David=.",
+                type="password",
+                key=f"discord_creator_pwd_input_{st.session_state.discord_ui_version}"
+            )
+
+            default_dbio = dbp.get("bio", "")
+            if not default_dbio:
+                try:
+                    import female_profile_vault
+                    default_dbio = female_profile_vault.get_random_female_bio()
+                except Exception:
+                    default_dbio = "Living life with positive vibes | DM open"
+            target_discord_bio = st.text_area(
+                "Profile Bio",
+                value=default_dbio,
+                height=75,
+                help="Bio that will be populated on X during onboarding or profile update.",
+                key=f"discord_creator_bio_input_{st.session_state.discord_ui_version}"
+            )
+
+            col_dbtn1, col_dbtn2 = st.columns([0.4, 0.6])
+            if col_dbtn1.button("Randomize Credentials", key="btn_rand_discord", use_container_width=True):
+                new_bp = account_creator.generate_random_profile()
+                st.session_state.discord_creator_blueprint = new_bp
+                st.session_state.discord_creator_acc_id = account_creator.get_next_account_id()
+                st.session_state.discord_ui_version += 1
+                st.rerun()
+
+            use_df_vault = st.checkbox(
+                "Auto-pick Name and Bio from Female Vault",
+                value=True,
+                help="Picks from curated female names and aesthetic bios.",
+                key="discord_creator_vault_cb"
+            )
+            attach_dweb = st.checkbox(
+                "Attach Website Link",
+                value=True,
+                help="Adds promotional link to profile website field.",
+                key="discord_creator_attach_web_cb"
+            )
+            promo_durl = st.text_input(
+                "Website URL",
+                value=dbp.get("website", "https://getmysocial.com/uwuscrettt"),
+                disabled=not attach_dweb,
+                help="Website link attached to profile.",
+                key="discord_creator_website_url_input"
+            )
+
+            c_opt1, c_opt2 = st.columns(2)
+            skip_pin_setting = c_opt1.checkbox(
+                "Skip Chat PIN / Passcode",
+                value=True,
+                help="When enabled, bypasses Chat PIN / Passcode onboarding on X.",
+                key="discord_skip_pin_cb"
+            )
+            push_oracle_setting = c_opt2.checkbox(
+                "Push to Oracle VM",
+                value=True,
+                help="When enabled, automatically syncs the created account and session to the Oracle VM.",
+                key="discord_push_oracle_cb"
+            )
+
+        with col_d2:
+            st.subheader("Browser Engine & Cooldown Rotation")
+            import browser_cooldown_manager
+
+            browser_mode_options = [
+                "Auto-Rotate (Pick Longest-Rested Engine)",
+                "Google Chrome (Default)",
+                "Mozilla Firefox",
+                "Camoufox (Stealth Anti-Detect Firefox)",
+                "Opera Mini (Private Mobile)",
+                "Opera Desktop",
+                "Microsoft Edge",
+                "Brave Browser",
+                "WebKit / Safari Engine (Desktop)",
+                "Safari Mobile (Apple iPhone 15 Pro Max)",
+                "Google Chrome Mobile (Pixel 7 / Android)"
+            ]
+            engine_choice = st.selectbox(
+                "Browser Engine Selection",
+                options=browser_mode_options,
+                index=0,
+                key="discord_browser_engine_choice"
+            )
+            
+            engine_map = {
+                "Auto-Rotate (Pick Longest-Rested Engine)": "auto",
+                "Google Chrome (Default)": "chrome",
+                "Google Chrome (Desktop)": "chrome",
+                "Mozilla Firefox": "firefox",
+                "Mozilla Firefox (Gecko Desktop)": "firefox",
+                "Camoufox (Stealth Anti-Detect Firefox)": "camoufox",
+                "Opera Mini (Private Mobile)": "opera_mini",
+                "Opera Desktop": "opera",
+                "Microsoft Edge": "msedge",
+                "Brave Browser": "brave",
+                "WebKit / Safari Engine (Desktop)": "webkit",
+                "WebKit / Safari (Desktop)": "webkit",
+                "Safari Mobile (Apple iPhone 15 Pro Max)": "safari_mobile",
+                "Safari Mobile (iPhone 15 Pro Max)": "safari_mobile",
+                "Google Chrome Mobile (Pixel 7 / Android)": "chrome_mobile"
+            }
+            selected_engine_key = engine_map.get(engine_choice, "auto")
+
+            cooldown_val = st.number_input(
+                "Cooldown per Browser (Minutes)",
+                min_value=1,
+                max_value=120,
+                value=15,
+                step=1,
+                help="Duration each browser engine must rest after an account creation before being reused.",
+                key="discord_cooldown_mins_input"
+            )
+
+            st.markdown("**Live Browser Cooldown Status:**")
+            engine_statuses = browser_cooldown_manager.get_all_engine_statuses(cooldown_minutes=int(cooldown_val))
+            table_data = []
+            for s in engine_statuses:
+                table_data.append({
+                    "Browser Engine": s["engine_name"],
+                    "Status": "Ready" if s["is_ready"] else "In Cooldown",
+                    "Cooldown Remaining": s["cooldown_str"],
+                    "Last Used": s["last_used_str"],
+                    "Creations": s["total_creations"]
+                })
+            st.dataframe(table_data, use_container_width=True, hide_index=True)
+
+            next_eng, is_ready, rem_s, rot_msg = browser_cooldown_manager.get_next_available_engine(
+                preferred=selected_engine_key,
+                cooldown_minutes=int(cooldown_val)
+            )
+            if is_ready:
+                st.success(f"Selected: {browser_cooldown_manager.SUPPORTED_ENGINES.get(next_eng, next_eng)} is ready to create now.")
+            else:
+                st.warning(f"Cooldown active: {rot_msg}")
+
+        start_discord_reg = st.button(
+            "Start Account Creation",
+            type="primary",
+            key="btn_start_discord_reg",
+            use_container_width=True
+        )
+
+        st.divider()
+
+        if "discord_reg_session" not in st.session_state:
+            st.session_state.discord_reg_session = None
+
+        if start_discord_reg:
+            prev_session = st.session_state.get("discord_reg_session")
+            if prev_session and getattr(prev_session, "status", None) in ["running", "awaiting_code", "completing"]:
+                st.warning("A registration session is already actively running. Please cancel or wait for it to complete before starting a new one.")
+                st.stop()
+
+            # Ensure any stale profile locks are wiped before starting
+            try:
+                from discord_mailbox_client import DiscordMailboxClient
+                DiscordMailboxClient().cleanup_profile_locks()
+            except Exception:
+                pass
+
+            import importlib
+            import browser_manager
+            importlib.reload(browser_manager)
+            import account_creator_email
+            importlib.reload(account_creator_email)
+            session = account_creator_email.EmailRegistrationSession(
+                account_id=target_discord_id,
+                base_email="discord_unify@outlook.com",
+                strategy="discord",
+                custom_name=target_discord_name,
+                custom_username=target_discord_user,
+                custom_password=target_discord_pwd,
+                custom_bio=target_discord_bio,
+                custom_website=promo_durl if attach_dweb else "",
+                auto_vault=use_df_vault,
+                use_herosms_fallback=False,
+                use_cdp=(selected_engine_key in ["chrome", "auto"]),
+                browser_engine=selected_engine_key,
+                cooldown_minutes=int(cooldown_val),
+                auto_rotate_browser=(selected_engine_key == "auto"),
+                skip_chat_passcode=skip_pin_setting,
+                incognito=True,
+                log_fn=lambda msg: print(f"[{time.strftime('%H:%M:%S')}] {msg}")
+            )
+            session.start_background()
+            st.session_state.discord_reg_session = session
+            st.rerun()
+
+        d_sess = st.session_state.discord_reg_session
+        if d_sess is not None:
+            st.subheader("Execution Live Stream")
+            status_state = "complete" if d_sess.status == "success" else ("error" if d_sess.status == "failed" else "running")
+            status_box = st.status(f"Status: [{d_sess.status.upper()}] - {d_sess.status_detail}", expanded=True, state=status_state)
+
+            with status_box:
+                recent_logs = getattr(d_sess, "logs", [])[-15:]
+                if recent_logs:
+                    st.code("\n".join(recent_logs), language="text")
+
+            if d_sess.status == "awaiting_code":
+                st.info(f"Awaiting verification code dispatched to {d_sess.alias_email}. The bot is actively querying the Discord Unify - X channel and clicking Check now...")
+                
+                code_col1, code_col2, code_col3 = st.columns([0.5, 0.3, 0.2])
+                manual_code_input = code_col1.text_input("6-Digit Code (Optional Manual Fallback)", key="input_discord_manual_code", placeholder="e.g. 750623", max_chars=10)
+                if code_col2.button("Submit Code", type="primary", key="btn_submit_discord_code", use_container_width=True):
+                    if manual_code_input.strip():
+                        d_sess.provide_verification_code(manual_code_input.strip())
+                        st.rerun()
+                if code_col3.button("Cancel", key="btn_cancel_discord_sess", use_container_width=True):
+                    d_sess.cancel()
+                    st.session_state.discord_reg_session = None
+                    st.rerun()
+
+                time.sleep(2)
+                if d_sess.status != "awaiting_code":
+                    st.rerun()
+
+            elif d_sess.status in ["running", "completing"]:
+                st.info(f"Bot working: {d_sess.status_detail}")
+                time.sleep(2)
+                st.rerun()
+
+            elif d_sess.status == "success":
+                st.success(f"Success: Account [{d_sess.account_id}] (@{d_sess.result_profile.get('username')}) created and registered successfully!")
+                if push_oracle_setting:
+                    st.info(f":material/cloud_upload: Session and credentials automatically synced to Oracle VM for [{d_sess.account_id}].")
+                r1, r2, r3, r4 = st.columns(4)
+                r1.metric("Profile ID", d_sess.result_profile.get("id"))
+                r2.metric("Handle", f"@{d_sess.result_profile.get('username')}")
+                r3.metric("Outlook Email", d_sess.result_profile.get("email"))
+                r4.metric("Session Token", "Captured" if d_sess.result_profile.get("auth_token") else "Pending")
+
+                if st.button("Create Another Account", key="btn_reset_discord_sess"):
+                    st.session_state.discord_reg_session = None
+                    new_bp = account_creator.generate_random_profile()
+                    st.session_state.discord_creator_blueprint = new_bp
+                    st.session_state.discord_creator_acc_id = account_creator.get_next_account_id()
+                    st.session_state.discord_ui_version += 1
+                    st.rerun()
+
+            elif d_sess.status == "failed":
+                st.error(f"Registration failed: {d_sess.error_message}")
+                if st.button("Dismiss and Retry", key="btn_clear_discord_failed_sess"):
+                    st.session_state.discord_reg_session = None
+                    st.rerun()
+
+            if getattr(d_sess, "last_screenshot", None) and os.path.exists(d_sess.last_screenshot):
+                st.image(d_sess.last_screenshot, caption="Last Screen State", use_container_width=True)
     
     with tab_cred:
         login_mode = st.radio(
@@ -7623,18 +7915,20 @@ if page == "Account Creator":
         st.divider()
 
         # Initialize blueprint state if missing
-        if "creator_blueprint" not in st.session_state:
+        if "creator_blueprint" not in st.session_state or not st.session_state.creator_blueprint:
             st.session_state.creator_blueprint = account_creator.generate_random_profile()
+        if "creator_acc_id" not in st.session_state or not st.session_state.creator_acc_id:
             st.session_state.creator_acc_id = account_creator.get_next_account_id()
 
-        bp = st.session_state.creator_blueprint
+        bp = st.session_state.get("creator_blueprint") or account_creator.generate_random_profile()
+        curr_creator_id = st.session_state.get("creator_acc_id") or account_creator.get_next_account_id()
 
         col_cfg1, col_cfg2 = st.columns([0.6, 0.4])
 
         with col_cfg1:
             st.subheader(":material/badge: Account Blueprint")
             c_id, c_name = st.columns(2)
-            target_id = c_id.text_input("Profile ID", value=st.session_state.creator_acc_id, help="Identifier used in profiles.json and user_data directory.", key="hero_acc_id_input")
+            target_id = c_id.text_input("Profile ID", value=curr_creator_id, help="Identifier used in profiles.json and user_data directory.", key="hero_acc_id_input")
             target_name = c_name.text_input("Full Name", value=bp.get("name", "Jessica Miller"), key="hero_name_input")
 
             c_user, c_pwd = st.columns(2)
@@ -8300,7 +8594,7 @@ if page == "Account Creator":
                     custom_website=promo_url if attach_web else "",
                     auto_vault=use_f_vault,
                     use_herosms_fallback=use_hero_fallback,
-                    use_cdp=False,
+                    use_cdp=(chosen_email_engine in ["chrome", "google-chrome"]),
                     browser_engine=chosen_email_engine,
                     incognito=single_email_incognito,
                     log_fn=lambda msg: print(f"[{time.strftime('%H:%M:%S')}] {msg}")
