@@ -425,9 +425,18 @@ print("TARGET_ID:" + target_id)
             try:
                 import io, tarfile
                 buf = io.BytesIO()
+                tar_skip_dir_keywords = (
+                    "cache", "crashpad", "optimization_guide", "serviceworker", "service worker",
+                    "component_crx", "browsermetrics", "optguide", "widevinecdm",
+                    "segmentation_platform", "wasmttsengine", "safe browsing",
+                    "certificaterevocation", "actorsafetylists", "hyphen-data",
+                    "zxcvbndata", "subresource filter", "crowd deny", "safetytips",
+                    "trusttokenkeycommitments", "amountextractionheuristicregexes",
+                    "captchaproviders", "ondeviceheadsuggestmodel",
+                )
                 with tarfile.open(fileobj=buf, mode="w:gz") as tar:
                     for root, dirs, files in os.walk(local_user_data):
-                        dirs[:] = [d for d in dirs if not any(k in d.lower() for k in ["cache", "crashpad", "optimization_guide", "serviceworker", "component_crx"])]
+                        dirs[:] = [d for d in dirs if not any(k in d.lower() for k in tar_skip_dir_keywords)]
                         for file in files:
                             if any(k in file.lower() for k in [".lock", "singleton", "cache", "crx_cache"]):
                                 continue
@@ -437,9 +446,10 @@ print("TARGET_ID:" + target_id)
                                 tar.add(fpath, arcname=arcname)
                             except Exception: pass
                 tar_bytes = buf.getvalue()
+                log_fn(f"[OracleSync] Uploading {len(tar_bytes) / 1048576:.2f} MB compressed session archive...")
                 ssh_opts_list = get_ssh_base_opts()
                 tar_cmd = ["ssh", *ssh_opts_list, target, f"tar -xzf - -C '{remote_user_data}'"]
-                t_res = subprocess.run(tar_cmd, input=tar_bytes, capture_output=True, timeout=180)
+                t_res = subprocess.run(tar_cmd, input=tar_bytes, capture_output=True, timeout=360)
                 if t_res.returncode == 0:
                     log_fn(f"[OracleSync] Session directory synced successfully via compressed stream.")
                     synced_ok = True

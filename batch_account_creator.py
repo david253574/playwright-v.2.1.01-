@@ -239,7 +239,7 @@ class BatchAccountRunner:
     def start_batch(self, count=3, base_interval_mins=60, jitter_mins=10,
                     method="herosms", base_email="davidosili93@gmail.com",
                     strategy="dot", use_female_vault=True,
-                    website_url="https://getmysocial.com/uwuscrettt",
+                    website_url="https://t.me/rosykatekissx",
                     gmail_app_password="", rotate_vpn=False, max_retries=3, browser_engine="chrome",
                     incognito=True, **kwargs):
         if self.is_active():
@@ -454,7 +454,7 @@ class BatchAccountRunner:
                     parsed_urls = female_profile_vault.parse_urls(website) if website else []
                     if is_amy_half:
                         # If user passed custom URLs that are not the generic fallback, prioritize them; else use Amy promo links pool
-                        is_generic = (parsed_urls == ["https://getmysocial.com/uwuscrettt"])
+                        is_generic = (parsed_urls == ["https://t.me/rosykatekissx"])
                         custom_pool = parsed_urls if (parsed_urls and not is_generic) else None
                         target_website = female_profile_vault.get_random_amy_website(account_idx=idx, custom_urls=custom_pool)
                         self.log(f"Assigned Amy Promo Website for {acc_id} [{idx}/{total_count}]: {target_website}")

@@ -26,7 +26,7 @@ def main():
         base_email="davidosili93@gmail.com",
         strategy="dot",
         use_female_vault=True,
-        website_url="https://getmysocial.com/uwuscrettt",
+        website_url="https://t.me/rosykatekissx",
         gmail_app_password="",
         rotate_vpn=False,
         max_retries=3,

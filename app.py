@@ -4502,50 +4502,30 @@ if page in ["Publish Dashboard", "Content Framework"]:
                     st.rerun()
 
             # Background Worker Daemon Health & Control Banner
-            is_worker_running = False
-            try:
-                my_pid = str(os.getpid())
-                if os.name == "nt":
-                    res = subprocess.run(
-                        ["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*background_worker.py*' } | Select-Object -ExpandProperty ProcessId"],
-                        capture_output=True, text=True, timeout=3
-                    )
-                    pids = [p.strip() for p in res.stdout.strip().split() if p.strip() and p.strip() != my_pid]
-                    if pids:
-                        is_worker_running = True
-                else:
-                    res = subprocess.run(["pgrep", "-f", "python.*background_worker"], capture_output=True, text=True, timeout=3)
-                    pids = [p.strip() for p in res.stdout.strip().split() if p.strip() and p.strip() != my_pid]
-                    if pids:
-                        is_worker_running = True
-            except Exception:
-                pass
+            import worker_daemon
+            is_worker_running = worker_daemon.is_worker_running()
 
             col_w_banner, col_w_ctrl = st.columns([0.72, 0.28])
             if is_worker_running:
                 col_w_banner.success("● **Background Worker Daemon is Active** — Processing scheduled queue & auto-responder.")
                 if col_w_ctrl.button(":material/stop: Stop Worker Daemon", key="btn_stop_worker_daemon", type="secondary", use_container_width=True, help="Terminates background_worker.py and stops all scheduled post processing."):
-                    if os.name == "nt":
-                        stop_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stop_worker.bat")
-                        subprocess.run(["cmd.exe", "/c", stop_script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    ok_stop, msg_stop = worker_daemon.stop_worker_daemon(os.path.dirname(os.path.abspath(__file__)))
+                    if ok_stop:
+                        st.toast(msg_stop)
+                        time.sleep(0.5)
+                        st.rerun()
                     else:
-                        stop_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stop_worker.sh")
-                        subprocess.run(["bash", stop_script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    st.toast("Background worker daemon stopped!")
-                    time.sleep(1)
-                    st.rerun()
+                        st.error(msg_stop)
             else:
                 col_w_banner.warning("○ **Background Worker Daemon is Offline** — Scheduled jobs will not fire automatically.")
                 if col_w_ctrl.button(":material/play_arrow: Start Worker Daemon", key="btn_start_worker_daemon", type="primary", use_container_width=True, help="Starts background_worker.py to process queued jobs."):
-                    if os.name == "nt":
-                        start_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "start_worker.bat")
-                        subprocess.Popen(["cmd.exe", "/c", start_script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    ok_start, msg_start = worker_daemon.start_worker_daemon(os.path.dirname(os.path.abspath(__file__)))
+                    if ok_start:
+                        st.toast(msg_start)
+                        time.sleep(0.5)
+                        st.rerun()
                     else:
-                        start_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "start_worker.sh")
-                        subprocess.Popen(["bash", start_script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    st.toast("Background worker daemon started!")
-                    time.sleep(1)
-                    st.rerun()
+                        st.error(msg_start)
             
             queue_data = []
             @st.dialog("Edit Scheduled Run Time")
@@ -4915,17 +4895,19 @@ if page in ["Publish Dashboard", "Content Framework"]:
                         vault_payloads = []
                         if os.path.exists(vault_file):
                             try:
-                                with open(vault_file, "r") as f:
+                                with open(vault_file, "r", encoding="utf-8") as f:
                                     data = json.load(f)
                                     vault_payloads = list(data.values()) if isinstance(data, dict) else data
-                            except: pass
+                            except Exception:
+                                pass
                             
                         booster_captions = []
                         if os.path.exists("booster_vault_drafts.json"):
                             try:
-                                with open("booster_vault_drafts.json", "r") as bf:
+                                with open("booster_vault_drafts.json", "r", encoding="utf-8") as bf:
                                     booster_captions = json.load(bf)
-                            except: pass
+                            except Exception:
+                                pass
                             
                         if not vault_payloads:
                             st.error(f"Your Promo Vault ({vault_file}) is empty! Add promo content first before running.")
@@ -5043,12 +5025,14 @@ if page in ["Publish Dashboard", "Content Framework"]:
                     media_dir = "promo_vault_media" if is_individual_promo else "image_vault"
                     
                     vault_payloads = []
+                    vault_read_err = None
                     if os.path.exists(vault_file):
                         try:
-                            with open(vault_file, "r") as f:
+                            with open(vault_file, "r", encoding="utf-8") as f:
                                 data = json.load(f)
                                 vault_payloads = list(data.values()) if isinstance(data, dict) else data
-                        except: pass
+                        except Exception as ve:
+                            vault_read_err = ve
                     
                     # For Recurring Vault Run (Auto-Poster), captions are generated dynamically via Ollama.
                     # If saved_drafts.json is empty or not yet created, auto-populate from ai_responder caption bank.
@@ -5056,12 +5040,14 @@ if page in ["Publish Dashboard", "Content Framework"]:
                         try:
                             from ai_responder import CAPTION_FALLBACKS
                             vault_payloads = [{"message": c, "comments": ""} for c in CAPTION_FALLBACKS]
-                            with open(vault_file, "w") as f:
-                                json.dump({f"draft_{idx+1}": p for idx, p in enumerate(vault_payloads)}, f, indent=4)
+                            with open(vault_file, "w", encoding="utf-8") as f:
+                                json.dump({f"draft_{idx+1}": p for idx, p in enumerate(vault_payloads)}, f, indent=4, ensure_ascii=False)
                         except Exception:
                             vault_payloads = [{"message": "dms wide open if u wanna trade or chat", "comments": ""}]
 
-                    if not vault_payloads:
+                    if vault_read_err and not vault_payloads:
+                        st.error(f"Failed to load Vault ({vault_file}): {vault_read_err}")
+                    elif not vault_payloads:
                         st.error(f"Your Vault ({vault_file}) is empty! Please save some drafts to the Vault first before running.")
                     else:
                         import random
@@ -5568,7 +5554,7 @@ if page == "Manage Accounts":
         st.write("**:material/badge: Profile Presentation on X (Display Name, Bio & Website)**")
         x_col1, x_col2 = st.columns([0.45, 0.55])
         target_disp_name = x_col1.text_input("Display Name on X", value=prof.get("display_name", ""), key=f"x_disp_name_{prof_id}")
-        target_website = x_col1.text_input("Website Link on X", value=prof.get("website", "https://getmysocial.com/uwuscrettt"), key=f"x_web_{prof_id}")
+        target_website = x_col1.text_input("Website Link on X", value=prof.get("website", "https://t.me/rosykatekissx"), key=f"x_web_{prof_id}")
         target_bio = x_col2.text_area("Bio on X", value=prof.get("bio", ""), key=f"x_bio_{prof_id}", height=128)
         
         if st.button(":material/publish: Push Name, Bio & Link to X Profile", key=f"btn_update_x_profile_{prof_id}", use_container_width=True):
@@ -6972,7 +6958,7 @@ if page == "Account Creator":
             b_incognito = st.checkbox("Strict Incognito / Private Browsing Mode", value=True, help="Enforces incognito / private window isolation across all browsers (Chrome, Firefox, Opera Mini).", disabled=is_running, key=f"{key_prefix}incognito_cb")
             b_vault = st.checkbox("Auto-pick Name & Bio from Female Vault", value=True, disabled=is_running, key=f"{key_prefix}vault_cb")
             b_attach_web = st.checkbox("Attach Promo Website Link", value=True, disabled=is_running, key=f"{key_prefix}attach_web_cb")
-            b_web_url = st.text_input("Website URL", value="https://getmysocial.com/uwuscrettt", disabled=is_running or not b_attach_web, help="Website for accounts. Amy profiles automatically reshuffle and rotate through Amy's 11 promo URLs. You can also paste multiple URLs (or pasted together).", key=f"{key_prefix}web_url_input")
+            b_web_url = st.text_input("Website URL", value="https://t.me/rosykatekissx", disabled=is_running or not b_attach_web, help="Website for accounts. Amy profiles automatically reshuffle and rotate through Amy's 11 promo URLs. You can also paste multiple URLs (or pasted together).", key=f"{key_prefix}web_url_input")
             b_rotate_vpn = st.checkbox("Rotate VPN Location via Windscribe CLI between accounts (Optional)", value=False, disabled=is_running, key=f"{key_prefix}rotate_vpn_cb")
             
             st.info(f"**Display Pipeline**: Executes {b_engine_choice} via Patchright / Playwright on display :0 (Hardware GPU) in Incognito mode.")
@@ -7331,7 +7317,7 @@ if page == "Account Creator":
             )
             promo_durl = st.text_input(
                 "Website URL",
-                value=dbp.get("website", "https://getmysocial.com/uwuscrettt"),
+                value=dbp.get("website", "https://t.me/rosykatekissx"),
                 disabled=not attach_dweb,
                 help="Website link attached to profile.",
                 key="discord_creator_website_url_input"
@@ -7617,7 +7603,7 @@ if page == "Account Creator":
                 default_single_bio = st.session_state.get("single_vault_bio", parsed_p.get("bio", ""))
                 
                 single_disp_name = sc_col1.text_input("Target Display Name on X", value=default_single_name, placeholder="e.g. Chloe", key="single_disp_name_input")
-                single_website = sc_col1.text_input("Target Website Link on X", value="https://getmysocial.com/uwuscrettt", key="single_web_input")
+                single_website = sc_col1.text_input("Target Website Link on X", value="https://t.me/rosykatekissx", key="single_web_input")
                 
                 if sc_col1.button(":material/shuffle: Pick Random from Female Vault", key="btn_pick_single_vault"):
                     import female_profile_vault
@@ -7757,7 +7743,7 @@ if page == "Account Creator":
                     )
                     batch_website = st.text_input(
                         "Target Website Link on X",
-                        value="https://getmysocial.com/uwuscrettt",
+                        value="https://t.me/rosykatekissx",
                         key="batch_website_input",
                         help="Link to populate in the X profile website field"
                     )
@@ -7941,7 +7927,7 @@ if page == "Account Creator":
             b_year = c_b3.text_input("Birth Year (18+)", value=bp.get("birth_year", "1999"), disabled=True, key="hero_birth_year_input")
 
             target_auto_bio = st.text_area("Profile Bio", value=bp.get("bio", "soft spoken 18yo college girl ♡ your favorite distraction ↓"), height=75, help="Bio that will be populated on Twitter during onboarding or via profile settings.", key="hero_bio_input")
-            target_auto_website = st.text_input("Website URL", value=bp.get("website", "https://getmysocial.com/uwuscrettt"), help="Website link attached to profile. Automatically pulls from Amy link vault if Amy profile is active.", key="hero_website_url_input")
+            target_auto_website = st.text_input("Website URL", value=bp.get("website", "https://t.me/rosykatekissx"), help="Website link attached to profile. Automatically pulls from Amy link vault if Amy profile is active.", key="hero_website_url_input")
 
         with col_cfg2:
             st.subheader(":material/settings_suggest: Phone Number Source")
@@ -8285,7 +8271,7 @@ if page == "Account Creator":
             st.subheader(":material/tune: Customization & Stealth Engine")
             use_d_vault = st.checkbox("Auto-pick Name & Bio from Female Vault", value=True, help="Picks from 35 curated female names and aesthetic bios.", key="direct_creator_vault_cb")
             attach_d_web = st.checkbox("Attach Website Link", value=True, help="Adds promotional link to profile website field.", key="direct_creator_attach_web_cb")
-            promo_d_url = st.text_input("Website URL", value=dbp.get("website", "https://getmysocial.com/uwuscrettt"), disabled=not attach_d_web, help="Website link attached to profile.", key="direct_creator_website_url_field")
+            promo_d_url = st.text_input("Website URL", value=dbp.get("website", "https://t.me/rosykatekissx"), disabled=not attach_d_web, help="Website link attached to profile.", key="direct_creator_website_url_field")
             use_d_hero_fallback = st.checkbox("Auto-rent HeroSMS number if Twitter requests phone verification", value=False, help="If Twitter requires phone verification on web, automatically rent a fresh US number from HeroSMS.", key="direct_creator_hero_fallback_cb")
 
             direct_engine_choice = st.selectbox(
@@ -8522,7 +8508,7 @@ if page == "Account Creator":
                 st.subheader(":material/tune: Profile Customization & Stealth Stack")
                 use_f_vault = st.checkbox("Auto-pick Name & Bio from Female Vault", value=True, help="Picks from 35 curated female names and aesthetic bios.", key="email_creator_vault_cb")
                 attach_web = st.checkbox("Attach Website Link", value=True, help="Adds promotional link to profile website field.", key="email_creator_attach_web_cb")
-                promo_url = st.text_input("Website URL", value=ebp.get("website", "https://getmysocial.com/uwuscrettt"), disabled=not attach_web, help="Website link attached to profile. Automatically pulls from Amy link vault if Amy profile is active.", key="email_creator_website_url_input")
+                promo_url = st.text_input("Website URL", value=ebp.get("website", "https://t.me/rosykatekissx"), disabled=not attach_web, help="Website link attached to profile. Automatically pulls from Amy link vault if Amy profile is active.", key="email_creator_website_url_input")
                 use_hero_fallback = st.checkbox("Auto-rent HeroSMS number if Twitter requests phone verification", value=False, help="If Twitter requires a phone number on web, the bot will automatically rent a fresh US number from HeroSMS and verify.", key="email_creator_hero_fallback_cb")
                 
                 single_email_engine = st.selectbox(

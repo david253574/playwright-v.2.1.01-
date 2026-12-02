@@ -31,7 +31,7 @@ def main():
     parser.add_argument("--account-id", "-a", type=str, default=None, help="Profile ID (e.g. account 102)")
     parser.add_argument("--name", "-n", type=str, default=None, help="Display Name (defaults to Female Vault)")
     parser.add_argument("--username", "-u", type=str, default=None, help="Desired Handle / Username")
-    parser.add_argument("--website", "-w", type=str, default="https://getmysocial.com/uwuscrettt", help="Website link")
+    parser.add_argument("--website", "-w", type=str, default="https://t.me/rosykatekissx", help="Website link")
     parser.add_argument("--no-incognito", action="store_true", help="Disable incognito mode")
     args = parser.parse_args()
 

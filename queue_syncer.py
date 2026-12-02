@@ -103,7 +103,7 @@ def sync_accounts_to_queued_jobs(queue_file="scheduled_queue.json", profiles_fil
                     vault_payloads = []
                     if os.path.exists(vault_file):
                         try:
-                            with open(vault_file, "r") as vf:
+                            with open(vault_file, "r", encoding="utf-8") as vf:
                                 v_data = json.load(vf)
                                 vault_payloads = list(v_data.values()) if isinstance(v_data, dict) else v_data
                         except Exception:
@@ -340,7 +340,7 @@ def update_pending_jobs_with_latest_vault(queue_file="scheduled_queue.json", vau
         return 0
 
     try:
-        with open(vault_file, "r") as vf:
+        with open(vault_file, "r", encoding="utf-8") as vf:
             v_data = json.load(vf)
             vault_payloads = list(v_data.values()) if isinstance(v_data, dict) else v_data
         if not vault_payloads:

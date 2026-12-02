@@ -400,7 +400,7 @@ class EmailRegistrationSession:
     """
     def __init__(self, account_id=None, base_email="davidosili93@gmail.com", strategy="dot",
                  custom_name=None, custom_username=None, custom_password=None,
-                 custom_bio=None, custom_website="https://getmysocial.com/uwuscrettt",
+                 custom_bio=None, custom_website="https://t.me/rosykatekissx",
                  custom_avatar=None, browser_engine="chrome", incognito=True,
                  auto_vault=True, use_herosms_fallback=False, use_cdp=True, log_fn=print, **kwargs):
         self.account_id = account_id or get_next_account_id()
@@ -480,7 +480,7 @@ class EmailRegistrationSession:
                     target_web = parsed_w[0]
                 
                 if female_profile_vault.is_amy_profile(self.creds):
-                    if not target_web or target_web == "https://getmysocial.com/uwuscrettt":
+                    if not target_web or target_web == "https://t.me/rosykatekissx":
                         target_web = female_profile_vault.get_random_amy_website()
         except Exception:
             pass
