@@ -384,9 +384,19 @@ def process_profile(profile, user_tweet_text, uploaded_media_path=None, selected
             }
             context = safe_launch_persistent_context(p, **launch_kw)
             context.add_init_script("Object.defineProperty(navigator, 'webdriver', { get: () => undefined }); Object.defineProperty(navigator, 'gpu', { get: () => undefined }); Object.defineProperty(navigator, 'platform', { get: () => 'Win32' }); Object.defineProperty(navigator, 'deviceMemory', { get: () => 8 }); Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 8 });")
+            if profile.get("auth_token"):
+                exp = int(time.time()) + 31536000
+                try:
+                    context.add_cookies([
+                        {"name": "auth_token", "value": profile["auth_token"].strip(), "domain": ".x.com", "path": "/", "secure": True, "expires": exp},
+                        {"name": "auth_token", "value": profile["auth_token"].strip(), "domain": ".twitter.com", "path": "/", "secure": True, "expires": exp}
+                    ])
+                except Exception as c_err:
+                    log(f"[{profile['id']}] Cookie injection warning: {c_err}")
+            page = context.new_page()
             try:
                 if os.path.exists('global_config.json'):
-                    with open('global_config.json', 'r') as __f:
+                    with open('global_config.json', 'r', encoding='utf-8') as __f:
                         if json.load(__f).get('block_videos', False):
                             def smart_route(route):
                                 req = route.request
@@ -400,17 +410,8 @@ def process_profile(profile, user_tweet_text, uploaded_media_path=None, selected
                                     if 'pbs.twimg.com/media/' in url or 'video.twimg.com' in url or 'ext_tw_video_thumb' in url: return route.abort()
                                 route.continue_()
                             page.route('**/*', smart_route)
-            except: pass
-            if profile.get("auth_token"):
-                exp = int(time.time()) + 31536000
-                try:
-                    context.add_cookies([
-                        {"name": "auth_token", "value": profile["auth_token"].strip(), "domain": ".x.com", "path": "/", "secure": True, "expires": exp},
-                        {"name": "auth_token", "value": profile["auth_token"].strip(), "domain": ".twitter.com", "path": "/", "secure": True, "expires": exp}
-                    ])
-                except Exception as c_err:
-                    log(f"[{profile['id']}] Cookie injection warning: {c_err}")
-            page = context.new_page()
+            except Exception:
+                pass
 
             pass  # Stealth removed to fix Prelude crash
             context.set_default_navigation_timeout(60000)
@@ -621,48 +622,96 @@ def process_profile(profile, user_tweet_text, uploaded_media_path=None, selected
                 'div[role="button"][aria-label*="Post" i]'
             ]
 
-            for trigger_attempt in range(3):
-                # If tweet editor is already open and visible, stop triggering
-                try:
-                    if page.locator('div[data-testid="tweetTextarea_0"], div[role="textbox"][contenteditable="true"]').first.is_visible(timeout=800):
-                        break
-                except Exception: pass
+            inline_ph_selector = (
+                'main div[data-testid="tweetTextarea_0_placeholder"], '
+                'div[data-testid="tweetTextarea_0_placeholder"], '
+                'main div[role="button"]:has-text("Create a post"), '
+                'main div[role="button"]:has-text("What is happening")'
+            )
+            compose_dlg_selector = (
+                'div[role="dialog"]:has(div[data-testid="tweetTextarea_0"]), '
+                'div[role="dialog"]:has(button[data-testid="tweetButton"]), '
+                'div[role="dialog"]:has(div[aria-label*="audience" i]), '
+                'div[role="dialog"]:has(button[aria-label*="audience" i]), '
+                'div[role="dialog"]:has([data-testid="audience_selector"])'
+            )
+            editor_box_selector = 'div[data-testid="tweetTextarea_0"], div[role="textbox"][contenteditable="true"]'
 
-                # 1. If on community page, try clicking the inline composer placeholder to expand it
-                try:
-                    ph = page.locator('div[data-testid="tweetTextarea_0_placeholder"], div:has-text("Create a post"), div:has-text("What is happening?!")').first
-                    if ph.count() > 0 and ph.is_visible(timeout=800):
-                        ph.click(force=True)
-                        time.sleep(1.0)
-                        if page.locator('div[data-testid="tweetTextarea_0"], div[role="textbox"][contenteditable="true"]').first.is_visible(timeout=1000):
-                            break
-                except Exception: pass
+            def _click_inline_placeholder():
+                for sel in [
+                    'main div[data-testid="tweetTextarea_0_placeholder"]',
+                    'div[data-testid="tweetTextarea_0_placeholder"]',
+                    'main div[role="button"]:has-text("Create a post")',
+                    'main div[role="button"]:has-text("What is happening")',
+                ]:
+                    try:
+                        ph = page.locator(sel).last
+                        if ph.count() > 0 and ph.is_visible(timeout=600):
+                            ph.click(force=True)
+                            time.sleep(1.0)
+                            return True
+                    except Exception:
+                        pass
+                return False
 
-                # 2. Try clicking sidebar / floating compose button
+            def _trigger_compose_surface():
+                # 1. If tweet editor or compose modal is already open, do not re-trigger/toggle it
+                try:
+                    if page.locator(compose_dlg_selector).first.is_visible(timeout=600):
+                        return True
+                    if page.locator(editor_box_selector).first.is_visible(timeout=600):
+                        return True
+                except Exception:
+                    pass
+
+                # 2. Try inline composer placeholder on the community page
+                if _click_inline_placeholder():
+                    try:
+                        if page.locator(editor_box_selector).first.is_visible(timeout=1200):
+                            return True
+                    except Exception:
+                        pass
+
+                # 3. Try clicking sidebar / floating compose button
                 for sel in compose_btn_selectors:
                     try:
                         c_btn = page.locator(sel).first
                         if c_btn.count() > 0 and c_btn.is_visible(timeout=500):
                             c_btn.click(force=True, timeout=2500)
-                            time.sleep(1.5)
-                            break
-                    except Exception: pass
+                            time.sleep(1.8)
+                            if page.locator(compose_dlg_selector).first.is_visible(timeout=2000) or page.locator(editor_box_selector).first.is_visible(timeout=1000):
+                                return True
+                    except Exception:
+                        pass
 
-                if page.locator('div[data-testid="tweetTextarea_0"], div[role="dialog"]').first.is_visible(timeout=1000):
-                    break
-
-                # 3. Press hotkey 'n'
+                # 4. Fallback hotkey 'n' only if no dialog/editor is currently open
                 try:
-                    page.keyboard.press('n')
-                    time.sleep(1.5)
-                except Exception: pass
+                    if not page.locator(compose_dlg_selector).first.is_visible(timeout=400) and not page.locator(editor_box_selector).first.is_visible(timeout=400):
+                        page.keyboard.press('n')
+                        time.sleep(1.8)
+                except Exception:
+                    pass
 
-                if page.locator('div[data-testid="tweetTextarea_0"], div[role="dialog"]').first.is_visible(timeout=1000):
+                try:
+                    return (
+                        page.locator(compose_dlg_selector).first.is_visible(timeout=1500)
+                        or page.locator(editor_box_selector).first.is_visible(timeout=1000)
+                    )
+                except Exception:
+                    return False
+
+            for trigger_attempt in range(3):
+                if _trigger_compose_surface():
                     break
+                time.sleep(1.0)
             
             # FORCE the audience to be the community if it defaulted to Everyone
             try:
-                audience_btn_selector = 'div[aria-label*="audience"], button[aria-label*="audience"], div[role="button"][aria-label*="audience"], [data-testid="audience_selector"]'
+                audience_btn_selector = (
+                    'div[aria-label*="audience" i], button[aria-label*="audience" i], '
+                    'div[role="button"][aria-label*="audience" i], [data-testid="audience_selector"], '
+                    'button:has-text("Everyone"), div[role="button"]:has-text("Everyone")'
+                )
                 item_selector = '[role="menuitem"], [role="menuitemradio"], [role="option"], [data-testid="Dropdown"] div[role="button"], div[role="menu"] div[role="button"], [data-testid="Dropdown"] [role="button"]'
                 audience_set_successfully = False
                 clean_target = community_name.lower().replace(" community", "").strip() if community_name else ""
@@ -670,43 +719,52 @@ def process_profile(profile, user_tweet_text, uploaded_media_path=None, selected
                 clean_base = base_name.lower()
                 
                 for attempt in range(3):
-                    # Check for "Discard" or rules confirmation dialogs blocking
-                    try:
-                        discard_btn = page.locator('button:has-text("Discard"), div[role="button"]:has-text("Discard")').first
-                        if discard_btn.is_visible(timeout=400):
-                            discard_btn.click(force=True)
-                            time.sleep(0.8)
-                    except Exception: pass
-
-                    modal_dlg = page.locator('div[role="dialog"]').first
+                    # Wait briefly if compose modal is still animating open
+                    modal_dlg = page.locator(compose_dlg_selector).first
                     in_dlg = False
                     try:
-                        if modal_dlg.count() > 0 and modal_dlg.is_visible():
+                        if modal_dlg.is_visible(timeout=1200):
                             in_dlg = True
-                    except Exception: pass
+                    except Exception:
+                        pass
 
-                    # If not in a dialog, check if an inline composer is ACTUALLY visible and usable
+                    # If an unrelated non-compose "Discard post?" dialog appeared, clear it before checking inline/modal
+                    if not in_dlg:
+                        try:
+                            discard_dlg = page.locator('div[role="dialog"]:has(button:has-text("Discard"))').first
+                            if discard_dlg.is_visible(timeout=300):
+                                discard_dlg.locator('button:has-text("Discard"), div[role="button"]:has-text("Discard")').first.click(force=True)
+                                time.sleep(0.8)
+                        except Exception:
+                            pass
+
+                    # If not in a compose dialog, check if an inline community composer is visible and bound
                     if not in_dlg:
                         is_comm_page = ("/communities/" in page.url and "/suggested" not in page.url) or (selected_group_url and selected_group_url in page.url and "/suggested" not in selected_group_url)
                         has_inline = False
                         try:
-                            inline_ed = page.locator('div[data-testid="tweetTextarea_0"], div[role="textbox"][contenteditable="true"]').first
-                            if inline_ed.count() > 0 and inline_ed.is_visible(timeout=800) and page.locator('div[role="dialog"]').count() == 0:
+                            inline_ed = page.locator(editor_box_selector).first
+                            if inline_ed.count() > 0 and inline_ed.is_visible(timeout=800) and page.locator(compose_dlg_selector).count() == 0:
                                 has_inline = True
-                            elif is_comm_page:
-                                ph = page.locator('div[data-testid="tweetTextarea_0_placeholder"], div:has-text("Create a post"), div:has-text("What is happening?!")').first
-                                if ph.count() > 0 and ph.is_visible(timeout=800):
-                                    ph.click(force=True)
-                                    time.sleep(1.0)
-                                    if inline_ed.count() > 0 and inline_ed.is_visible(timeout=1500):
-                                        has_inline = True
+                            elif is_comm_page and _click_inline_placeholder():
+                                if inline_ed.count() > 0 and inline_ed.is_visible(timeout=1500):
+                                    has_inline = True
                         except Exception:
                             has_inline = False
 
                         if is_comm_page and has_inline:
-                            log(f"[{profile['id']}] Composing directly via community feed inline composer for '{community_name}'. Audience is intrinsically bound to community.")
-                            audience_set_successfully = True
-                            break
+                            # Ensure no "Everyone" audience selector sits on the inline composer
+                            inline_aud_everyone = False
+                            try:
+                                main_aud = page.locator('main').locator(audience_btn_selector).first
+                                if main_aud.is_visible(timeout=400) and main_aud.inner_text().strip().lower() == "everyone":
+                                    inline_aud_everyone = True
+                            except Exception:
+                                pass
+                            if not inline_aud_everyone:
+                                log(f"[{profile['id']}] Composing directly via community feed inline composer for '{community_name}'. Audience is intrinsically bound to community.")
+                                audience_set_successfully = True
+                                break
 
                     if in_dlg:
                         audience_btn = modal_dlg.locator(audience_btn_selector).first
@@ -810,42 +868,22 @@ def process_profile(profile, user_tweet_text, uploaded_media_path=None, selected
                                 log(f"[{profile['id']}] Error clicking menu item for '{community_name}': {click_err}")
                         else:
                             log(f"[{profile['id']}] Could not find '{community_name}' in audience dropdown! (Attempt {attempt+1})")
-                            # Safely close dropdown ONLY if menu items are currently visible
+                            # Close only the dropdown menu (not the compose modal) by clicking the audience button or menu backdrop
                             try:
-                                if page.locator(item_selector).first.is_visible(timeout=500):
-                                    page.keyboard.press('Escape')
+                                if menu_appeared and page.locator(item_selector).first.is_visible(timeout=400):
+                                    audience_btn.click(force=True)
                                     time.sleep(0.5)
-                            except Exception: pass
+                            except Exception:
+                                pass
                     else:
-                        log(f"[{profile['id']}] Audience button not visible on attempt {attempt+1}/3. Re-triggering compose...")
-                        try:
-                            discard_btn = page.locator('button:has-text("Discard"), div[role="button"]:has-text("Discard")').first
-                            if discard_btn.is_visible(timeout=500):
-                                discard_btn.click(force=True)
-                                time.sleep(0.8)
-                        except Exception: pass
-
-                        if page.locator('div[data-testid="tweetTextarea_0"]').count() == 0 or page.locator('div[role="dialog"]').count() == 0:
-                            compose_opened = False
-                            for sel in compose_btn_selectors:
-                                try:
-                                    c_btn = page.locator(sel).first
-                                    if c_btn.count() > 0 and c_btn.is_visible(timeout=500):
-                                        c_btn.click(force=True, timeout=2500)
-                                        time.sleep(1.5)
-                                        compose_opened = True
-                                        break
-                                except Exception: pass
-                            if not compose_opened:
-                                page.keyboard.press('n')
-                                time.sleep(1.5)
-                        else:
-                            time.sleep(2.0)
+                        log(f"[{profile['id']}] Audience button not visible on attempt {attempt+1}/3. Re-checking compose surface...")
+                        _trigger_compose_surface()
+                        time.sleep(1.5)
 
                 if selected_group_url and not audience_set_successfully:
                     log(f"[{profile['id']}] FAILED to securely set audience to community '{community_name or selected_group_url}' after 3 attempts. Aborting post for safety to prevent posting to main feed.")
                     try:
-                        if page.locator('div[role="dialog"]').count() > 0:
+                        if page.locator(compose_dlg_selector).count() > 0:
                             page.keyboard.press('Escape')
                             time.sleep(0.5)
                             discard_btn = page.locator('button:has-text("Discard"), div[role="button"]:has-text("Discard")').first
@@ -857,7 +895,7 @@ def process_profile(profile, user_tweet_text, uploaded_media_path=None, selected
             except Exception as e:
                 log(f"[{profile['id']}] Audience verification crashed: {e}. Aborting post for safety.")
                 try:
-                    if page.locator('div[role="dialog"]').count() > 0:
+                    if page.locator(compose_dlg_selector).count() > 0:
                         page.keyboard.press('Escape')
                 except Exception: pass
                 return False
@@ -934,38 +972,12 @@ def process_profile(profile, user_tweet_text, uploaded_media_path=None, selected
                 ed_check = page.locator(combined_editor).first
                 if ed_check.count() == 0 or not ed_check.is_visible(timeout=1500):
                     log(f"[{profile['id']}] Editor not immediately visible, actively activating composer...")
-                    # 1. Try inline placeholder trigger
-                    try:
-                        ph = page.locator('div[data-testid="tweetTextarea_0_placeholder"], div:has-text("Create a post"), div:has-text("What is happening?!")').first
-                        if ph.count() > 0 and ph.is_visible(timeout=800):
-                            ph.click(force=True)
-                            time.sleep(1.2)
-                    except Exception: pass
-                    
-                    # 2. Try compose buttons
-                    ed_check = page.locator(combined_editor).first
-                    if ed_check.count() == 0 or not ed_check.is_visible(timeout=1000):
-                        for sel in compose_btn_selectors:
-                            try:
-                                c_btn = page.locator(sel).first
-                                if c_btn.count() > 0 and c_btn.is_visible(timeout=500):
-                                    c_btn.click(force=True, timeout=2500)
-                                    time.sleep(1.5)
-                                    break
-                            except Exception: pass
-
-                    # 3. Try hotkey 'n'
-                    ed_check = page.locator(combined_editor).first
-                    if ed_check.count() == 0 or not ed_check.is_visible(timeout=1000):
-                        try:
-                            page.keyboard.press('n')
-                            time.sleep(1.5)
-                        except Exception: pass
+                    _trigger_compose_surface()
 
                 page.wait_for_selector(combined_editor, state="visible", timeout=15000)
                 
                 # Check whether we are composing in an overlay dialog or the inline feed composer
-                modal_dialog = page.locator('div[role="dialog"]').first
+                modal_dialog = page.locator(compose_dlg_selector).first
                 is_modal = False
                 try:
                     if modal_dialog.is_visible(timeout=2000):
@@ -1560,9 +1572,20 @@ def engage_with_lead_post(profile, lead_url, action_type="repost_like", reply_te
             }
             context = safe_launch_persistent_context(p, **launch_kw)
             context.add_init_script("Object.defineProperty(navigator, 'webdriver', { get: () => undefined }); Object.defineProperty(navigator, 'gpu', { get: () => undefined }); Object.defineProperty(navigator, 'platform', { get: () => 'Win32' }); Object.defineProperty(navigator, 'deviceMemory', { get: () => 8 }); Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 8 });")
+            
+            if profile.get("auth_token"):
+                exp = int(time.time()) + 31536000
+                try:
+                    context.add_cookies([
+                        {"name": "auth_token", "value": profile["auth_token"].strip(), "domain": ".x.com", "path": "/", "secure": True, "expires": exp},
+                        {"name": "auth_token", "value": profile["auth_token"].strip(), "domain": ".twitter.com", "path": "/", "secure": True, "expires": exp}
+                    ])
+                except Exception: pass
+                
+            page = context.new_page()
             try:
                 if os.path.exists('global_config.json'):
-                    with open('global_config.json', 'r') as __f:
+                    with open('global_config.json', 'r', encoding='utf-8') as __f:
                         if json.load(__f).get('block_videos', False):
                             def smart_route(route):
                                 req = route.request
@@ -1576,18 +1599,8 @@ def engage_with_lead_post(profile, lead_url, action_type="repost_like", reply_te
                                     if 'pbs.twimg.com/media/' in url or 'video.twimg.com' in url or 'ext_tw_video_thumb' in url: return route.abort()
                                 route.continue_()
                             page.route('**/*', smart_route)
-            except: pass
-            
-            if profile.get("auth_token"):
-                exp = int(time.time()) + 31536000
-                try:
-                    context.add_cookies([
-                        {"name": "auth_token", "value": profile["auth_token"].strip(), "domain": ".x.com", "path": "/", "secure": True, "expires": exp},
-                        {"name": "auth_token", "value": profile["auth_token"].strip(), "domain": ".twitter.com", "path": "/", "secure": True, "expires": exp}
-                    ])
-                except Exception: pass
-                
-            page = context.new_page()
+            except Exception:
+                pass
             context.set_default_navigation_timeout(45000)
             
             log(f"[{profile['id']}] Navigating to lead post for native engagement...")
