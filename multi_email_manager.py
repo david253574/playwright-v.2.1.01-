@@ -452,20 +452,25 @@ class MultiMasterScheduler:
             "masters": master_summaries
         }
 
-    def get_next_eligible_alias(self, shuffle=True):
+    def get_next_eligible_alias(self, shuffle=True, exclude_aliases=None):
         """
         Selects the next alias to register while strictly respecting the 1-hour cooldown per master.
+        Optionally skips any aliases in exclude_aliases so retries never reuse a failed alias.
         Returns:
             (alias, master_email, master_data, None) if an eligible alias is ready.
-            (None, None, None, wait_seconds) if all masters with pending aliases are in cooldown.
+            (None, next_master, None, wait_seconds) if all masters with pending aliases are in cooldown.
             (None, None, None, None) if all pending aliases across all masters are exhausted.
         """
         now = time.time()
+        exclude_set = {a.strip().lower() for a in (exclude_aliases or []) if a and str(a).strip()}
         eligible_masters = []
         in_cooldown_waits = []
 
         for m_email, m_data in self.masters.items():
-            pending = m_data.get("pending_aliases", [])
+            pending = [
+                a for a in m_data.get("pending_aliases", [])
+                if a and str(a).strip().lower() not in exclude_set
+            ]
             if not pending:
                 continue
 
@@ -473,7 +478,7 @@ class MultiMasterScheduler:
             elapsed = now - last_used
 
             if last_used == 0 or elapsed >= self.cooldown_seconds:
-                eligible_masters.append(m_email)
+                eligible_masters.append((m_email, pending[0]))
             else:
                 wait_left = int(self.cooldown_seconds - elapsed)
                 in_cooldown_waits.append((wait_left, m_email))
@@ -488,9 +493,8 @@ class MultiMasterScheduler:
         if shuffle and len(eligible_masters) > 1:
             random.shuffle(eligible_masters)
 
-        chosen_master = eligible_masters[0]
+        chosen_master, chosen_alias = eligible_masters[0]
         m_info = self.masters[chosen_master]
-        chosen_alias = m_info["pending_aliases"][0]
 
         return chosen_alias, chosen_master, m_info, None
 
@@ -500,6 +504,39 @@ class MultiMasterScheduler:
             self.masters[master_email]["last_used_timestamp"] = now
             if alias in self.masters[master_email]["pending_aliases"]:
                 self.masters[master_email]["pending_aliases"].remove(alias)
+            self.save_state()
+
+    def release_alias(
+        self,
+        alias,
+        master_email,
+        prev_master_ts=0,
+        mark_failed=False,
+        reached_code=False,
+        error_msg=None,
+        requeue_front=False,
+    ):
+        """
+        Finalizes a reserved alias when an attempt fails or is cancelled:
+        - Marks the alias as failed if it was rejected by X or reached the verification code step.
+        - Otherwise returns it to pending_aliases (at the back on failure so retries rotate, or front on cancel).
+        - Restores master cooldown timestamp when no verification email was dispatched.
+        """
+        if master_email not in self.masters:
+            return
+        m_entry = self.masters[master_email]
+        if not reached_code:
+            m_entry["last_used_timestamp"] = prev_master_ts
+
+        if mark_failed or reached_code:
+            self.record_alias_outcome(alias, master_email, success=False, error_msg=error_msg)
+        else:
+            pend = m_entry.setdefault("pending_aliases", [])
+            if alias and alias not in pend:
+                if requeue_front:
+                    pend.insert(0, alias)
+                else:
+                    pend.append(alias)
             self.save_state()
 
     def record_alias_outcome(self, alias, master_email, success=True, error_msg=None):

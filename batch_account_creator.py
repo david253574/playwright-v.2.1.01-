@@ -299,6 +299,37 @@ class BatchAccountRunner:
         self.thread.start()
         return True, "Batch account creator started."
 
+    def _acquire_next_multi_alias(self, multi_sched, tried_aliases):
+        """Acquires the next eligible alias not yet tried in this retry cycle, waiting out master cooldowns if needed."""
+        while not self.stop_requested.is_set() and not os.path.exists("batch_creator.stop"):
+            chosen_alias, chosen_master, m_info, wait_sec = multi_sched.get_next_eligible_alias(
+                shuffle=True, exclude_aliases=tried_aliases
+            )
+            if chosen_alias:
+                return chosen_alias, chosen_master, m_info
+            if wait_sec:
+                wait_m = wait_sec // 60
+                wait_s = wait_sec % 60
+                self.log(f"[Multi-Master Cooldown] All master mailboxes on 1-hour cooldown. Next slot ({chosen_master}) unlocks in {wait_m}m {wait_s}s...")
+                with self.state_lock:
+                    self.state["current_phase"] = "cooldown"
+                    self.state["status_message"] = f"All master mailboxes on cooldown. Next slot ({chosen_master}) unlocks in {wait_m}m {wait_s}s..."
+                    self.state["next_run_timestamp"] = time.time() + wait_sec
+                    self.state["cooldown_seconds_total"] = wait_sec
+                    self._save_state()
+                for _ in range(min(wait_sec, 15)):
+                    if self.stop_requested.is_set() or os.path.exists("batch_creator.stop"):
+                        return None, None, None
+                    if self.skip_cooldown_event.is_set():
+                        self.skip_cooldown_event.clear()
+                        self.log("Cooldown skipped by user. Re-checking master mailboxes immediately...")
+                        break
+                    time.sleep(1)
+            else:
+                self.log("[Multi-Master Queue] All pending aliases across all master mailboxes have been exhausted.")
+                return None, None, None
+        return None, None, None
+
     def _run_loop(self, total_count, base_interval, jitter, method, base_email, strategy,
                   use_vault, website, gmail_app_password, rotate_vpn, max_retries=3, browser_engine="chrome", incognito=True, **kwargs):
         max_retries = max(1, int(max_retries))
@@ -314,6 +345,7 @@ class BatchAccountRunner:
         import account_creator_email
         importlib.reload(account_creator_email)
         import email_alias_manager
+        importlib.reload(email_alias_manager)
         import female_profile_vault
 
         multi_sched = None
@@ -336,65 +368,14 @@ class BatchAccountRunner:
                     break
 
                 acc_id = account_creator.get_next_account_id()
-                
-                # Determine email alias if email method
+
                 target_alias = None
                 chosen_master = None
+                prev_master_ts = 0
                 active_base_email = base_email
                 active_app_pass = gmail_app_password
                 active_imap_server = "imap.gmail.com"
                 active_imap_port = 993
-
-                if method == "multi_alias_file" and multi_sched:
-                    chosen_alias = None
-                    m_info = None
-                    while not self.stop_requested.is_set() and not os.path.exists("batch_creator.stop"):
-                        chosen_alias, chosen_master, m_info, wait_sec = multi_sched.get_next_eligible_alias(shuffle=True)
-                        if chosen_alias:
-                            break
-                        if wait_sec:
-                            wait_m = wait_sec // 60
-                            wait_s = wait_sec % 60
-                            self.log(f"[Multi-Master Cooldown] All master mailboxes on 1-hour cooldown. Next slot ({chosen_master}) unlocks in {wait_m}m {wait_s}s...")
-                            with self.state_lock:
-                                self.state["current_phase"] = "cooldown"
-                                self.state["status_message"] = f"All master mailboxes on cooldown. Next slot ({chosen_master}) unlocks in {wait_m}m {wait_s}s..."
-                                self.state["next_run_timestamp"] = time.time() + wait_sec
-                                self.state["cooldown_seconds_total"] = wait_sec
-                                self._save_state()
-                            for _ in range(min(wait_sec, 15)):
-                                if self.stop_requested.is_set() or os.path.exists("batch_creator.stop"):
-                                    break
-                                if self.skip_cooldown_event.is_set():
-                                    self.skip_cooldown_event.clear()
-                                    self.log("Cooldown skipped by user. Re-checking master mailboxes immediately...")
-                                    break
-                                time.sleep(1)
-                        else:
-                            self.log("[Multi-Master Queue] All pending aliases across all master mailboxes have been exhausted.")
-                            break
-
-                    if not chosen_alias:
-                        self.log("No further eligible aliases to provision. Stopping batch run.")
-                        break
-
-                    prev_master_ts = multi_sched.masters.get(chosen_master, {}).get("last_used_timestamp", 0)
-                    multi_sched.reserve_alias_for_creation(chosen_alias, chosen_master)
-                    target_alias = chosen_alias
-                    active_base_email = chosen_master
-                    vault_live = multi_email_manager.load_master_vault()
-                    active_app_pass = m_info.get("password", "") or vault_live.get(active_base_email, {}).get("password", "")
-                    active_imap_server = m_info.get("imap_server") or vault_live.get(active_base_email, {}).get("imap_server", "imap.gmail.com")
-                    active_imap_port = m_info.get("imap_port") or vault_live.get(active_base_email, {}).get("imap_port", 993)
-                    if not active_app_pass:
-                        self.log(f"[Multi-Master Warning] Master '{active_base_email}' has no IMAP App Password saved in vault. Auto-OTP extraction will be unavailable until saved.")
-                    else:
-                        self.log(f"[Multi-Master Scheduler] Assigned alias: '{target_alias}' under master '{active_base_email}' (IMAP auto-extraction ready, 1-hr cooldown active)")
-
-                elif method == "email_alias":
-                    target_alias = email_alias_manager.get_or_create_alias_for_account(
-                        acc_id, base_email=base_email, strategy=strategy
-                    )
 
                 with self.state_lock:
                     self.state["current_index"] = idx
@@ -406,21 +387,96 @@ class BatchAccountRunner:
 
                 created_profile = None
                 ever_reached_code = False
+                tried_aliases = set()
+                exhausted_before_first_attempt = False
+                exhausted_all_aliases = False
+                alias_finalized = True
+                last_err = None
+                disp_name = None
 
                 for attempt in range(1, max_retries + 1):
                     if self.stop_requested.is_set() or os.path.exists("batch_creator.stop"):
                         break
 
+                    prev_alias = target_alias
+                    alias_finalized = True
+                    target_alias = None
+                    chosen_master = None
+                    prev_master_ts = 0
+                    attempt_reached_code = False
+
+                    if method == "multi_alias_file" and multi_sched:
+                        chosen_alias, chosen_master, m_info = self._acquire_next_multi_alias(multi_sched, tried_aliases)
+                        if not chosen_alias:
+                            if self.stop_requested.is_set() or os.path.exists("batch_creator.stop"):
+                                break
+                            exhausted_all_aliases = True
+                            if attempt == 1:
+                                exhausted_before_first_attempt = True
+                                self.log("No further eligible aliases to provision. Stopping batch run.")
+                            else:
+                                self.log(f"No alternative email alias available for {acc_id}. Stopping retries so the same failed alias is not reused.")
+                            break
+
+                        prev_master_ts = multi_sched.masters.get(chosen_master, {}).get("last_used_timestamp", 0)
+                        multi_sched.reserve_alias_for_creation(chosen_alias, chosen_master)
+                        alias_finalized = False
+                        target_alias = chosen_alias
+                        tried_aliases.add(target_alias.strip().lower())
+                        active_base_email = chosen_master
+                        vault_live = multi_email_manager.load_master_vault()
+                        active_app_pass = m_info.get("password", "") or vault_live.get(active_base_email, {}).get("password", "")
+                        active_imap_server = m_info.get("imap_server") or vault_live.get(active_base_email, {}).get("imap_server", "imap.gmail.com")
+                        active_imap_port = m_info.get("imap_port") or vault_live.get(active_base_email, {}).get("imap_port", 993)
+                        if attempt > 1:
+                            self.log(f"[Retry Email Rotation] Switched to new alias '{target_alias}' under master '{active_base_email}' (attempt {attempt}/{max_retries})")
+                        elif not active_app_pass:
+                            self.log(f"[Multi-Master Warning] Master '{active_base_email}' has no IMAP App Password saved in vault. Auto-OTP extraction will be unavailable until saved.")
+                        else:
+                            self.log(f"[Multi-Master Scheduler] Assigned alias: '{target_alias}' under master '{active_base_email}' (IMAP auto-extraction ready, 1-hr cooldown active)")
+
+                    elif method == "email_alias":
+                        if attempt == 1:
+                            target_alias = email_alias_manager.get_or_create_alias_for_account(
+                                acc_id, base_email=base_email, strategy=strategy, exclude_aliases=tried_aliases
+                            )
+                        elif strategy in ("direct", "exact", "raw"):
+                            target_alias = prev_alias or email_alias_manager.get_or_create_alias_for_account(
+                                acc_id, base_email=base_email, strategy=strategy
+                            )
+                            self.log(f"Direct email strategy uses single address '{target_alias}'; no alternate alias to rotate.")
+                        else:
+                            new_alias = email_alias_manager.rotate_alias_for_account(
+                                acc_id,
+                                base_email=base_email,
+                                strategy=strategy,
+                                failed_alias=prev_alias,
+                                exclude_aliases=tried_aliases,
+                            )
+                            if not new_alias or new_alias.strip().lower() in tried_aliases:
+                                self.log(f"No alternative email alias available for {acc_id}. Stopping retries.")
+                                break
+                            target_alias = new_alias
+                            self.log(f"[Retry Email Rotation] Switched to new alias '{target_alias}' for {acc_id} (attempt {attempt}/{max_retries})")
+                        if target_alias:
+                            tried_aliases.add(target_alias.strip().lower())
+
                     if attempt == 1:
                         self.log(f"--- [Account {idx}/{total_count}] Initiating provisioning for {acc_id} ---")
                     else:
                         self.log(f"--- [Account {idx}/{total_count}] Retry Attempt {attempt}/{max_retries} for {acc_id} ---")
-                        with self.state_lock:
-                            self.state["status_message"] = f"Retrying account {idx} of {total_count} [{acc_id}] (attempt {attempt}/{max_retries})..."
-                            self._save_state()
 
-                    if target_alias and attempt == 1:
-                        self.log(f"Target Email Alias: {target_alias} (Forwarding to: {base_email})")
+                    with self.state_lock:
+                        self.state["current_alias"] = target_alias
+                        self.state["current_phase"] = "creating"
+                        if attempt == 1:
+                            self.state["status_message"] = f"Provisioning account {idx} of {total_count} [{acc_id}]..."
+                        else:
+                            self.state["status_message"] = f"Retrying account {idx} of {total_count} [{acc_id}] (attempt {attempt}/{max_retries})..."
+                        self._save_state()
+
+                    if target_alias:
+                        self.log(f"Target Email Alias: {target_alias} (Forwarding to: {active_base_email})")
 
                     # First-half Amy naming logic (e.g. 10 accounts -> first 5 get Amy as first name)
                     is_amy_half = idx <= ((total_count + 1) // 2)
@@ -583,20 +639,54 @@ class BatchAccountRunner:
                                 session.cancel()
                                 session.thread.join(timeout=5)
 
-                        if getattr(session, "reached_code_screen", False) or session.status == "awaiting_code":
+                        attempt_reached_code = bool(getattr(session, "reached_code_screen", False) or session.status == "awaiting_code")
+                        if attempt_reached_code:
                             ever_reached_code = True
 
                         if session.status == "success":
                             created_profile = session.result_profile
+                            if multi_sched and chosen_master and target_alias:
+                                multi_sched.record_alias_outcome(target_alias, chosen_master, success=True)
+                                alias_finalized = True
+                            elif method == "email_alias" and target_alias:
+                                email_alias_manager.mark_alias_outcome(acc_id, alias=target_alias, success=True)
                             break
                         elif session.status == "cancelled" or self.stop_requested.is_set() or os.path.exists("batch_creator.stop") or account_creator_email.is_browser_closed_error(session.error_message):
                             self.log(f"[Batch Runner] Registration for {acc_id} was cancelled or browser was closed by user. Halting retry attempts.")
+                            if multi_sched and chosen_master and target_alias:
+                                multi_sched.release_alias(
+                                    target_alias,
+                                    chosen_master,
+                                    prev_master_ts=prev_master_ts,
+                                    mark_failed=False,
+                                    reached_code=attempt_reached_code,
+                                    requeue_front=True,
+                                )
+                                alias_finalized = True
                             break
                         else:
                             last_err = session.error_message or session.status
-                            self.log(f"[Attempt {attempt}/{max_retries}] Session failed for {acc_id}: {last_err}")
+                            is_email_rejected = bool(getattr(session, "last_joinflow_error", None)) or ("rejected email" in str(last_err).lower())
+                            self.log(f"[Attempt {attempt}/{max_retries}] Session failed for {acc_id} ({target_alias}): {last_err}")
+                            if multi_sched and chosen_master and target_alias:
+                                multi_sched.release_alias(
+                                    target_alias,
+                                    chosen_master,
+                                    prev_master_ts=prev_master_ts,
+                                    mark_failed=is_email_rejected,
+                                    reached_code=attempt_reached_code,
+                                    error_msg=str(last_err),
+                                    requeue_front=False,
+                                )
+                                alias_finalized = True
+                                if is_email_rejected:
+                                    self.log(f"[Multi-Master Queue] Marked rejected alias '{target_alias}' as failed so it will not be reused.")
+                                elif not attempt_reached_code:
+                                    self.log(f"[Multi-Master Queue] Returned '{target_alias}' to back of queue and restored cooldown for '{chosen_master}' (no verification email was dispatched).")
+                            elif method == "email_alias" and target_alias:
+                                email_alias_manager.mark_alias_outcome(acc_id, alias=target_alias, success=False)
                             if attempt < max_retries and not self.stop_requested.is_set() and not os.path.exists("batch_creator.stop"):
-                                self.log(f"Cooling down 15 seconds before retry attempt {attempt + 1}/{max_retries} for {acc_id}...")
+                                self.log(f"Cooling down 15 seconds before retry attempt {attempt + 1}/{max_retries} for {acc_id} (with new email alias)...")
                                 for _ in range(15):
                                     if self.stop_requested.is_set() or os.path.exists("batch_creator.stop"):
                                         break
@@ -644,13 +734,18 @@ class BatchAccountRunner:
 
                 if self.stop_requested.is_set() or os.path.exists("batch_creator.stop"):
                     self.log(f"[Batch Runner] Operation stopped by user. Cleaning up and exiting batch loop.")
-                    # Return reserved alias back to pending queue if using multi_master
-                    if multi_sched and chosen_master and target_alias:
+                    # Return reserved alias back to pending queue if not already finalized
+                    if not alias_finalized and multi_sched and chosen_master and target_alias:
                         try:
-                            if target_alias not in multi_sched.masters.get(chosen_master, {}).get("pending_aliases", []):
-                                multi_sched.masters[chosen_master]["pending_aliases"].insert(0, target_alias)
-                                multi_sched.save_state()
-                                self.log(f"[Multi-Master Queue] Returned unprovisioned alias '{target_alias}' back to pending queue for '{chosen_master}'.")
+                            multi_sched.release_alias(
+                                target_alias,
+                                chosen_master,
+                                prev_master_ts=prev_master_ts,
+                                mark_failed=False,
+                                reached_code=attempt_reached_code,
+                                requeue_front=True,
+                            )
+                            self.log(f"[Multi-Master Queue] Returned unprovisioned alias '{target_alias}' back to pending queue for '{chosen_master}'.")
                         except Exception: pass
                     with self.state_lock:
                         self.state["is_running"] = False
@@ -660,7 +755,9 @@ class BatchAccountRunner:
                         self._save_state()
                     break
 
-                # Outcome handling
+                if exhausted_before_first_attempt:
+                    break
+
                 # Outcome handling
                 with self.state_lock:
                     if created_profile:
@@ -693,7 +790,7 @@ class BatchAccountRunner:
                             details=f"Method: {method} | Phone: {created_profile.get('phone', 'N/A')}"
                         )
                     else:
-                        last_err_text = session.error_message if ('session' in locals() and hasattr(session, 'error_message')) else "Creation error"
+                        last_err_text = last_err or (session.error_message if ('session' in locals() and hasattr(session, 'error_message')) else "Creation error")
                         log_activity(
                             action=f"Batch Provisioning Failed ({max_retries} attempts)",
                             account=acc_id,
@@ -713,26 +810,26 @@ class BatchAccountRunner:
                 else:
                     self.log(f"FAILED: Account {acc_id} could not be completed after {max_retries} attempts.")
 
-                if multi_sched and chosen_master and target_alias:
+                if not alias_finalized and multi_sched and chosen_master and target_alias:
                     if created_profile:
                         multi_sched.record_alias_outcome(target_alias, chosen_master, success=True)
-                    elif not ever_reached_code:
-                        # No verification email was ever sent (e.g. blocked at begin_login); preserve alias and master cooldown
-                        try:
-                            m_entry = multi_sched.masters.get(chosen_master, {})
-                            m_entry["last_used_timestamp"] = prev_master_ts if 'prev_master_ts' in locals() else 0
-                            pend = m_entry.setdefault("pending_aliases", [])
-                            if target_alias not in pend:
-                                pend.append(target_alias)
-                            multi_sched.save_state()
-                            self.log(f"[Multi-Master Queue] Preserved '{target_alias}' and restored cooldown for '{chosen_master}' (no verification email was dispatched).")
-                        except Exception:
-                            pass
                     else:
-                        err_summary = session.error_message if ('session' in locals() and getattr(session, 'error_message', None)) else "Batch creation attempt failed"
-                        multi_sched.record_alias_outcome(target_alias, chosen_master, success=False, error_msg=err_summary)
+                        err_summary = last_err or "Batch creation attempt failed"
+                        multi_sched.release_alias(
+                            target_alias,
+                            chosen_master,
+                            prev_master_ts=prev_master_ts,
+                            mark_failed=ever_reached_code,
+                            reached_code=ever_reached_code,
+                            error_msg=str(err_summary),
+                            requeue_front=False,
+                        )
 
                 self.active_session = None
+
+                if exhausted_all_aliases:
+                    self.log("[Multi-Master Queue] Stopping batch run because no more eligible aliases remain.")
+                    break
 
                 # Cooldown interval before next account
                 if idx < total_count and not self.stop_requested.is_set():

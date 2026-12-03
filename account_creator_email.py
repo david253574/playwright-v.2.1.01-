@@ -730,6 +730,13 @@ class EmailRegistrationSession:
                     self.log("Browser window was closed by user. Aborting registration without retrying.")
                     raise e
 
+                err_lower = str(e).lower()
+                if self.last_joinflow_error or "rejected email" in err_lower:
+                    self.status = "failed"
+                    self.error_message = str(e)
+                    self.log(f"Email rejected by X JoinFlow ({e}); skipping same-alias browser-mode retry so a different email alias can be used.")
+                    raise e
+
                 if is_incognito:
                     self.status = "running"
                     self.error_message = None
