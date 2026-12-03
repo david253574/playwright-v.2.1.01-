@@ -4122,12 +4122,11 @@ if page in ["Publish Dashboard", "Content Framework"]:
             
             if "Lead + Booster" in exec_mode:
                 st.info("In **Lead + Booster Mode**, the Lead Account posts promo content on a rolling schedule (e.g. every 2 hours), maintaining a rolling pool of the **last 7 lead posts**. Booster Accounts run hourly waves to quote the newest post into communities while continuously dripping organic likes, bookmarks, and replies across the older active posts.")
-                import female_profile_vault
-                active_accts = [p['id'] for p in profiles_data if p.get('status') != 'Disabled' and not female_profile_vault.is_amy_profile(p)]
+                active_accts = [p['id'] for p in profiles_data if p.get('status') != 'Disabled']
                 if active_accts:
                     selected_lead_account = st.selectbox("Select Lead / Primary Account", active_accts, key="selected_lead_acct")
                 else:
-                    st.warning("No active non-Amy accounts found. (Amy profiles are reserved for Recurring Vault Run)")
+                    st.warning("No active accounts found.")
                 
                 # Active Rolling Lead Posts Pool
                 lead_pool_posts = []
@@ -4917,12 +4916,10 @@ if page in ["Publish Dashboard", "Content Framework"]:
                             os.makedirs("scheduled_uploads", exist_ok=True)
                             
                             runs_with_images = set(random.sample(range(lead_run_count), min(int(lead_media_freq), lead_run_count)))
-                            import female_profile_vault
                             booster_accts = [
                                 k for k in all_keys 
                                 if k != selected_lead_account 
-                                and pool_selections.get(k) 
-                                and not female_profile_vault.is_amy_profile(next((p for p in profiles_data if p.get('id') == k), None))
+                                and pool_selections.get(k)
                             ]
                             
                             # 1. Queue Lead Account Jobs
@@ -5183,14 +5180,9 @@ if page in ["Publish Dashboard", "Content Framework"]:
                         # If Individual Promo mode, queue follow-up re-quote and daily organic teaser jobs
                         if is_individual_promo and auto_requote:
                             requote_dt = scheduled_datetime + datetime.timedelta(minutes=25)
-                            import female_profile_vault
                             requote_drafts = {
                                 p_id: "quote" for p_id in all_keys 
-                                if pool_selections.get(p_id) 
-                                and (
-                                    is_multi_link_promo  # Multi-Link mode: allow all profiles
-                                    or not female_profile_vault.is_amy_profile(next((p for p in profiles_data if p.get('id') == p_id), None))
-                                )
+                                if pool_selections.get(p_id)
                             }
                             requote_job = {
                                 "id": f"{base_job_id}_requote_0",
@@ -5234,9 +5226,6 @@ if page in ["Publish Dashboard", "Content Framework"]:
                                 
                                 for p_id in all_keys:
                                     if not pool_selections.get(p_id):
-                                        continue
-                                    import female_profile_vault
-                                    if female_profile_vault.is_amy_profile(next((p for p in profiles_data if p.get('id') == p_id), None)):
                                         continue
                                     t_choice = shuffled_teasers[teaser_cursor % len(shuffled_teasers)]
                                     teaser_cursor += 1
@@ -5287,13 +5276,10 @@ if page in ["Publish Dashboard", "Content Framework"]:
                         st.rerun()
                         
                 else:
-                    import female_profile_vault
-                    # Amy profiles are reserved exclusively for 'Recurring Vault Run (Auto-Poster)'
                     active_drafts = {
                         k: st.session_state.drafted_messages.get(k, "") 
                         for k in all_keys 
                         if (st.session_state.drafted_messages.get(k, "").strip() or uploaded_images.get(k) is not None)
-                        and not female_profile_vault.is_amy_profile(next((p for p in profiles_data if p.get("id") == k), None))
                     }
                     active_comments = {k: st.session_state.drafted_comments.get(k, "") for k in active_drafts.keys()}
                     
@@ -5349,10 +5335,6 @@ if page in ["Publish Dashboard", "Content Framework"]:
                             for p_id in unique_keys:
                                 if p_id not in active_drafts and not bulk_json_drafts: continue
                                 prof_data = next((p for p in profiles_data if p["id"] == p_id), None)
-                                import female_profile_vault
-                                if female_profile_vault.is_amy_profile(prof_data):
-                                    st.info(f"Skipping {p_id}: Amy profiles are reserved exclusively for 'Recurring Vault Run (Auto-Poster)'.")
-                                    continue
                                 
                                 st.markdown(f"### Initiating Profile: {p_id}")
                                 if not prof_data: continue

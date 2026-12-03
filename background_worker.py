@@ -1949,10 +1949,6 @@ def run_worker():
                             log(f"--- [Lead Post Job {job['id']}] Executing Lead Account: {lead_id} ---")
                             lead_prof = next((p for p in profiles_data if p["id"] == lead_id), None)
                             if lead_prof:
-                                import female_profile_vault
-                                if female_profile_vault.is_amy_profile(lead_prof):
-                                    log(f"[{lead_id}] Skipping Amy profile for Lead Account: Amy accounts are reserved exclusively for Recurring Vault Run.")
-                                    continue
                                 lead_pool = pool_selections.get(lead_id, [])
                                 lead_comms = communities_cache.get(lead_id, {})
                                 lead_target_url = None
@@ -2000,22 +1996,18 @@ def run_worker():
                             if not booster_ids:
                                 booster_ids = [k for k in unique_keys if k != lead_acct]
                                 
-                            # Filter out any accounts that were deleted, marked Disabled/Suspended, or are Amy profiles
+                            # Filter out any accounts that were deleted or marked Disabled/Suspended
                             active_map = {p["id"]: p for p in profiles_data if p.get("status") not in ["Disabled", "Suspended"]}
-                            import female_profile_vault
                             booster_ids = [
                                 b for b in booster_ids 
-                                if b in active_map and b != lead_acct 
-                                and not female_profile_vault.is_amy_profile(active_map.get(b))
+                                if b in active_map and b != lead_acct
                             ]
                                 
-                            # Auto-enroll any active non-Amy accounts from profiles_data not yet in booster_ids
+                            # Auto-enroll any active accounts from profiles_data not yet in booster_ids
                             for prof in profiles_data:
                                 p_id = prof.get("id")
                                 p_status = prof.get("status", "Active")
                                 if p_id and p_status not in ["Disabled", "Suspended"] and p_id != lead_acct:
-                                    if female_profile_vault.is_amy_profile(prof):
-                                        continue  # Exclude Amy profiles from boosters
                                     if p_id not in booster_ids:
                                         booster_ids.append(p_id)
                                         log(f"[Booster Job {job['id']}] Auto-enrolled newly added account '{p_id}' into this run.")
@@ -2326,17 +2318,10 @@ def run_worker():
                                         log(f"[{p_id}] Skipping disabled/suspended profile.")
                                         return
 
-                                    import female_profile_vault
-                                    is_multi_link_job = bool(job.get("clean_links") and job.get("multi_links"))
                                     if job.get("amy_only"):
+                                        import female_profile_vault
                                         if not female_profile_vault.is_amy_profile(prof_data):
                                             log(f"[{p_id}] Skipping non-Amy profile for Amy-only job.")
-                                            return
-                                    elif is_multi_link_job:
-                                        pass  # Multi-Link Reshuffler: allow ALL profiles (Amy + any other)
-                                    else:
-                                        if female_profile_vault.is_amy_profile(prof_data):
-                                            log(f"[{p_id}] Skipping Amy profile: Amy accounts are reserved exclusively for Recurring Vault Run.")
                                             return
                                     
                                     pool = pool_selections.get(p_id, [])

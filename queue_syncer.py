@@ -115,11 +115,7 @@ def sync_accounts_to_queued_jobs(queue_file="scheduled_queue.json", profiles_fil
                         p_sel = job.setdefault("pool_selections", {})
                         b_cmts = job.setdefault("active_comments", {})
 
-                        import female_profile_vault
                         for aid in active_ids:
-                            aid_prof = next((p for p in active_profs if p.get("id") == aid), None)
-                            if female_profile_vault.is_amy_profile(aid_prof):
-                                continue
                             if aid != lead_acct and aid not in b_accounts:
                                 b_accounts.append(aid)
                                 modified = True
@@ -153,11 +149,9 @@ def sync_accounts_to_queued_jobs(queue_file="scheduled_queue.json", profiles_fil
                                 modified = True
 
                         orig_len = len(b_accounts)
-                        import female_profile_vault
                         job["booster_accounts"] = [
                             b for b in b_accounts 
-                            if b in active_ids and b != lead_acct 
-                            and not female_profile_vault.is_amy_profile(next((p for p in active_profs if p.get("id") == b), None))
+                            if b in active_ids and b != lead_acct
                         ]
                         if len(job["booster_accounts"]) != orig_len:
                             modified = True
@@ -178,17 +172,10 @@ def sync_accounts_to_queued_jobs(queue_file="scheduled_queue.json", profiles_fil
 
                             # Check for new accounts
                             for aid in active_ids:
-                                import female_profile_vault
-                                aid_prof = next((p for p in active_profs if p.get("id") == aid), None)
-                                is_aid_amy = female_profile_vault.is_amy_profile(aid_prof)
-                                is_multi_link_job = bool(job.get("clean_links") and job.get("multi_links"))
                                 if job.get("amy_only"):
-                                    if not is_aid_amy:
-                                        continue
-                                elif is_multi_link_job:
-                                    pass  # Multi-Link Reshuffler: allow ALL profiles (Amy + any other)
-                                else:
-                                    if is_aid_amy:
+                                    import female_profile_vault
+                                    aid_prof = next((p for p in active_profs if p.get("id") == aid), None)
+                                    if not female_profile_vault.is_amy_profile(aid_prof):
                                         continue
 
                                 if aid not in job["active_drafts"] and vault_payloads:
@@ -280,7 +267,6 @@ def sync_accounts_to_queued_jobs(queue_file="scheduled_queue.json", profiles_fil
                                     del job["uploaded_images"][dk]
 
                             # If job is amy_only, remove any non-Amy accounts
-                            is_multi_link_job = bool(job.get("clean_links") and job.get("multi_links"))
                             if job.get("amy_only"):
                                 import female_profile_vault
                                 non_amy_keys = [
@@ -295,25 +281,6 @@ def sync_accounts_to_queued_jobs(queue_file="scheduled_queue.json", profiles_fil
                                         del job["uploaded_images"][nak]
                                     if "active_comments" in job and nak in job["active_comments"]:
                                         del job["active_comments"][nak]
-                                    modified = True
-                            elif is_multi_link_job:
-                                # Multi-Link Reshuffler: allow ALL profiles (Amy + any other)
-                                pass
-                            else:
-                                # Non-amy_only jobs must NOT have Amy accounts in them
-                                import female_profile_vault
-                                amy_keys = [
-                                    k for k in list(job["active_drafts"].keys())
-                                    if female_profile_vault.is_amy_profile(next((p for p in profs if p.get("id") == k), None))
-                                ]
-                                for ak in amy_keys:
-                                    del job["active_drafts"][ak]
-                                    if "pool_selections" in job and ak in job["pool_selections"]:
-                                        del job["pool_selections"][ak]
-                                    if "uploaded_images" in job and ak in job["uploaded_images"]:
-                                        del job["uploaded_images"][ak]
-                                    if "active_comments" in job and ak in job["active_comments"]:
-                                        del job["active_comments"][ak]
                                     modified = True
 
                 if modified:
