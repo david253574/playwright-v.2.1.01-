@@ -880,8 +880,11 @@ def prepare_phone_input_dialog(x_page, log_fn=print):
     """
     Ensures that the X phone signup dialog is active and ready for input
     using natural human cursor movement and interaction.
-    Prevents unwanted page reloads or accidental modal closure once inside the JoinFlow session.
+    Polls for JoinFlow hydration and handles landing/email-toggle transitions cleanly.
     """
+    if x_page.is_closed():
+        raise RuntimeError("Registration browser window was closed by user.")
+
     # 0. Safety: dismiss any 'Leave sign up?' dialog or 'Connect with friends' screen if already active
     dismiss_leave_signup_if_present(x_page, log_fn=log_fn)
     handle_connect_friends_if_present(x_page, log_fn=log_fn)
@@ -889,11 +892,12 @@ def prepare_phone_input_dialog(x_page, log_fn=print):
     phone_input = x_page.locator('#jf-phone-input-phone, input[name="phone"], input[type="tel"], input[autocomplete="tel"]').first
     dialog = x_page.locator('div[role="dialog"]').first
 
-    # 1. First check if phone input is ALREADY visible
+    # 1. Fast path: phone input is ALREADY visible
     try:
-        if phone_input.is_visible(timeout=3000):
+        if phone_input.is_visible(timeout=2000):
             return dialog if dialog.is_visible() else x_page, phone_input
-    except Exception: pass
+    except Exception:
+        pass
 
     # 2. If sitting on verification code screen, click Back to return to phone entry
     code_inp = x_page.locator('input.jf-code-input-field, input[autocomplete="one-time-code"], input[name="code"], input[name="verfication_code"], input[name="verification_code"], input[data-testid="ocfEnterTextTextInput"]').first
@@ -904,47 +908,112 @@ def prepare_phone_input_dialog(x_page, log_fn=print):
             if back_btn.is_visible(timeout=2000):
                 human_click(x_page, back_btn)
                 time.sleep(2.0)
-                
-                # If clicking back triggered 'Leave sign up?', click Cancel to remain in flow!
                 dismiss_leave_signup_if_present(x_page, log_fn=log_fn)
-
                 if phone_input.is_visible(timeout=3000):
                     return dialog if dialog.is_visible() else x_page, phone_input
-    except Exception: pass
+    except Exception:
+        pass
 
-    # 3. Check if 'Continue with phone' / 'Create account' button is present on landing
-    p_btn = x_page.locator('button:has-text("Continue with phone"):visible, a:has-text("Continue with phone"):visible, div[role="button"]:has-text("Continue with phone"):visible, button:has-text("Create account"):visible, a:has-text("Create account"):visible').first
-    try:
-        if p_btn.is_visible(timeout=3000):
-            log_fn("Found phone entry button. Dispatching click...")
-            human_click(x_page, p_btn)
-            time.sleep(3.0)
-            if phone_input.is_visible(timeout=5000):
-                return dialog if dialog.is_visible() else x_page, phone_input
-    except Exception: pass
-
-    # 4. Fallback: navigate cleanly to signup flow if not already there
+    # 3. Navigate cleanly to signup flow if not already there (warm up guest session if starting on about:blank)
     cur_url = (getattr(x_page, "url", "") or "").lower()
+    if not cur_url or cur_url.startswith("about:blank"):
+        log_fn("Warming up guest session on https://x.com...")
+        try:
+            x_page.goto("https://x.com", wait_until="domcontentloaded", timeout=45000)
+            time.sleep(2.0)
+        except Exception:
+            pass
+        cur_url = (getattr(x_page, "url", "") or "").lower()
+
     if "/i/flow/signup" not in cur_url and not phone_input.is_visible():
-        log_fn("Restoring https://x.com/i/flow/signup...")
+        log_fn("Navigating to https://x.com/i/flow/signup...")
         x_page.goto("https://x.com/i/flow/signup", wait_until="domcontentloaded", timeout=75000)
-        time.sleep(3.0)
 
-    # Dismiss cookie banner, leave signup, or connect friends prompts if present
-    dismiss_cookie_banner_if_present(x_page, log_fn=log_fn)
-    dismiss_leave_signup_if_present(x_page, log_fn=log_fn)
-    handle_connect_friends_if_present(x_page, log_fn=log_fn)
+    # 4. Poll up to 45s for JoinFlow SPA hydration and transition to phone input
+    phone_btn_sel = (
+        'button:has-text("Continue with phone"):visible, '
+        'a:has-text("Continue with phone"):visible, '
+        'div[role="button"]:has-text("Continue with phone"):visible, '
+        'button:has-text("Create account"):visible, '
+        'a:has-text("Create account"):visible, '
+        'div[role="button"]:has-text("Create account"):visible, '
+        'button:has-text("Sign up with phone or email"):visible'
+    )
+    use_phone_sel = (
+        'button:has-text("Use phone instead"):visible, '
+        'span:has-text("Use phone instead"):visible, '
+        'a:has-text("Use phone instead"):visible, '
+        'div[role="button"]:has-text("Use phone instead"):visible'
+    )
 
-    p_btn = x_page.locator('button:has-text("Continue with phone"):visible, a:has-text("Continue with phone"):visible, div[role="button"]:has-text("Continue with phone"):visible, button:has-text("Create account"):visible, a:has-text("Create account"):visible').first
-    try:
-        if p_btn.is_visible(timeout=4000):
-            human_click(x_page, p_btn)
-            time.sleep(3.0)
-    except Exception: pass
+    reloaded_once = False
+    btn_clicks = 0
+    for elapsed in range(45):
+        if x_page.is_closed():
+            raise RuntimeError("Registration browser window was closed by user.")
 
-    try:
-        phone_input.wait_for(state="visible", timeout=10000)
-    except Exception: pass
+        dismiss_cookie_banner_if_present(x_page, log_fn=log_fn)
+        dismiss_leave_signup_if_present(x_page, log_fn=log_fn)
+        dismiss_error_retry_modals_if_present(x_page, log_fn=log_fn)
+        handle_connect_friends_if_present(x_page, log_fn=log_fn)
+
+        try:
+            if phone_input.is_visible(timeout=500):
+                return dialog if dialog.is_visible() else x_page, phone_input
+        except Exception:
+            pass
+
+        # If a 'Use phone instead' toggle appeared (classic email-first form), click it
+        try:
+            up_btn = x_page.locator(use_phone_sel).first
+            if up_btn.is_visible(timeout=500):
+                log_fn("Found 'Use phone instead' toggle. Switching to phone input...")
+                try:
+                    human_click(x_page, up_btn)
+                except Exception:
+                    up_btn.click(force=True)
+                time.sleep(2.0)
+                if phone_input.is_visible(timeout=3000):
+                    return dialog if dialog.is_visible() else x_page, phone_input
+        except Exception:
+            pass
+
+        # Click 'Continue with phone' / 'Create account' when JoinFlow landing appears
+        try:
+            p_btn = x_page.locator(phone_btn_sel).first
+            if p_btn.is_visible(timeout=500):
+                log_fn("Found phone entry button. Dispatching click...")
+                if btn_clicks == 0:
+                    human_click(x_page, p_btn)
+                else:
+                    # Fallback direct click if human_click coordinates missed or were intercepted
+                    try:
+                        p_btn.click(force=True, timeout=3000)
+                    except Exception:
+                        human_click(x_page, p_btn)
+                btn_clicks += 1
+                time.sleep(2.5)
+                if phone_input.is_visible(timeout=4000):
+                    return dialog if dialog.is_visible() else x_page, phone_input
+                continue
+        except Exception:
+            pass
+
+        # If page is still completely blank after 18s, reload signup URL once
+        if elapsed == 18 and not reloaded_once:
+            try:
+                body_txt = (x_page.inner_text("body") or "").strip()
+            except Exception:
+                body_txt = ""
+            if not body_txt:
+                log_fn("[Warning] Signup page appears blank after 18s; reloading https://x.com/i/flow/signup...")
+                reloaded_once = True
+                try:
+                    x_page.goto("https://x.com/i/flow/signup", wait_until="domcontentloaded", timeout=75000)
+                except Exception:
+                    pass
+
+        time.sleep(1.0)
 
     return dialog if dialog.is_visible() else x_page, phone_input
 
@@ -1623,7 +1692,8 @@ def create_twitter_account(custom_id=None, custom_name=None, custom_username=Non
                 log_fn(f"[Manual Phone Mode] Using supplied number: +1 {us_phone_10}")
 
                 # Ensure phone input is active
-                dialog, phone_input = prepare_phone_input_dialog(x_page, log_fn=log_fn)
+                if not phone_input.is_visible(timeout=3000):
+                    dialog, phone_input = prepare_phone_input_dialog(x_page, log_fn=log_fn)
                 if not phone_input.is_visible(timeout=8000):
                     log_fn("[Warning] Phone input not visible; attempting to restore signup dialog...")
                     x_page.goto("https://x.com/i/flow/signup", wait_until="domcontentloaded", timeout=75000)
@@ -1695,6 +1765,8 @@ def create_twitter_account(custom_id=None, custom_name=None, custom_username=Non
                     log_fn("[Security Check] Arkose Labs Captcha detected. Pausing up to 300s for puzzle resolution...")
                     x_page.screenshot(path=f"captcha_{account_id}.png")
                     for _ in range(60):
+                        if x_page.is_closed():
+                            raise RuntimeError("Registration browser window was closed by user.")
                         time.sleep(5)
                         if not captcha_frame.is_visible():
                             log_fn("Captcha cleared, proceeding!")
@@ -1721,6 +1793,21 @@ def create_twitter_account(custom_id=None, custom_name=None, custom_username=Non
                         if phone_number:
                             hero.cancel_rental(hero_page, getattr(hero, "current_rental_id", None), log_fn=log_fn)
                         return None
+
+                    # Ensure phone input is visible BEFORE renting a HeroSMS number
+                    if not phone_input.is_visible(timeout=3000):
+                        dialog, phone_input = prepare_phone_input_dialog(x_page, log_fn=log_fn)
+                    if not phone_input.is_visible(timeout=5000):
+                        log_fn("[Warning] Phone input not visible before rental; restoring signup dialog...")
+                        x_page.goto("https://x.com/i/flow/signup", wait_until="domcontentloaded", timeout=75000)
+                        time.sleep(3.0)
+                        dialog, phone_input = prepare_phone_input_dialog(x_page, log_fn=log_fn)
+                    if not phone_input.is_visible(timeout=5000):
+                        x_page.screenshot(path=f"missing_phone_{account_id}.png")
+                        log_fn("[Error] Phone input is not visible on X page. Skipping HeroSMS rental on this attempt...")
+                        time.sleep(2.0)
+                        continue
+
                     log_fn(f"HeroSMS: Requesting fresh US number (attempt {p_try+1}/4)...")
                     try:
                         phone_number = hero.request_phone_number(hero_page, log_fn=log_fn)
@@ -1856,6 +1943,8 @@ def create_twitter_account(custom_id=None, custom_name=None, custom_username=Non
 
                         log_fn("Pausing up to 300s for puzzle resolution via live screen...")
                         for _ in range(60):
+                            if x_page.is_closed():
+                                raise RuntimeError("Registration browser window was closed by user.")
                             time.sleep(5)
                             if not captcha_frame.is_visible():
                                 log_fn("Captcha cleared, proceeding!")
@@ -1875,6 +1964,10 @@ def create_twitter_account(custom_id=None, custom_name=None, custom_username=Non
                         if sms_code:
                             break
                     except Exception as ce:
+                        if "closed" in str(ce).lower():
+                            log_fn(f"[Notice] {ce}")
+                            hero.cancel_rental(hero_page, getattr(hero, "current_rental_id", None), log_fn=log_fn)
+                            return None
                         log_fn(f"[Notice] Code delivery timeout on +1 {us_phone_10}: {ce}")
                         hero.cancel_rental(hero_page, getattr(hero, "current_rental_id", None), log_fn=log_fn)
                         phone_number = None
@@ -1890,7 +1983,6 @@ def create_twitter_account(custom_id=None, custom_name=None, custom_username=Non
 
                 if not sms_code:
                     raise Exception("Failed to acquire SMS verification code after multiple attempts.")
-                raise Exception("Failed to acquire SMS verification code after multiple attempts.")
             
             code_input = x_page.locator('input.jf-code-input-field, input[name="code"], input[autocomplete="one-time-code"], input[placeholder*="code" i], input[data-testid="ocfEnterTextTextInput"]').first
             code_input.wait_for(state="visible", timeout=20000)

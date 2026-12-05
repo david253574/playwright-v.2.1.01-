@@ -24,7 +24,9 @@ COMMON_STEALTH_ARGS = [
     "--no-first-run",
     "--start-maximized",
     "--ignore-gpu-blocklist",
-    "--enable-features=Vulkan"
+    "--enable-features=Vulkan",
+    "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+    "--disable-quic"
 ]
 
 BRAVE_EXTRA_ARGS = [
@@ -481,6 +483,44 @@ def get_launch_kwargs(
     log_fn(f"[BrowserManager] Resolved Engine: {resolved_engine.upper()} | Target: {executable_path or channel} | Incognito: {incognito} | Headless: {headless}")
     return kwargs, resolved_engine
 
+def resolve_egress_timezone(proxy: Optional[Dict[str, Any]] = None, timeout: float = 3.5) -> Optional[str]:
+    """Resolves the IANA timezone of the active egress IP (VPN or proxy) to prevent OS-clock leaks."""
+    import json
+    import urllib.request
+
+    handlers = []
+    if proxy and proxy.get("server"):
+        server = str(proxy["server"]).strip()
+        if server.startswith(("http://", "https://")):
+            handlers.append(urllib.request.ProxyHandler({"http": server, "https": server}))
+        else:
+            # Skip auto-lookup if a non-HTTP proxy (e.g. SOCKS) is set without PySocks,
+            # so we never accidentally query over the unproxied interface.
+            return None
+
+    opener = urllib.request.build_opener(*handlers)
+    endpoints = [
+        ("http://ip-api.com/json/?fields=status,timezone", "timezone"),
+        ("https://ipwho.is/", "timezone"),
+        ("https://ipapi.co/json/", "timezone"),
+    ]
+    for url, key in endpoints:
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with opener.open(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            if isinstance(data, dict):
+                if url.startswith("http://ip-api.com") and data.get("status") != "success":
+                    continue
+                val = data.get(key)
+                if isinstance(val, dict):
+                    val = val.get("id")
+                if isinstance(val, str) and "/" in val:
+                    return val.strip()
+        except Exception:
+            continue
+    return None
+
 def launch_browser_context(
     playwright_instance=None,
     engine: str = "chrome",
@@ -490,6 +530,7 @@ def launch_browser_context(
     permissions: Optional[List[str]] = None,
     extra_args: Optional[List[str]] = None,
     proxy: Optional[Dict[str, Any]] = None,
+    timezone_id: Optional[str] = None,
     log_fn=print
 ):
     """
@@ -516,6 +557,15 @@ def launch_browser_context(
                 log_fn(f"[BrowserManager] Routing browser via proxy: {proxy.get('server')}")
         except Exception:
             pass
+
+    # Match browser timezone to active egress IP (VPN / proxy) unless caller explicitly specifies/disables it
+    resolved_tz: Optional[str] = None
+    if timezone_id is None and eng_clean != "camoufox":
+        resolved_tz = resolve_egress_timezone(proxy=proxy)
+        if resolved_tz:
+            log_fn(f"[BrowserManager] Applying egress-matched timezone: {resolved_tz}")
+    elif isinstance(timezone_id, str) and timezone_id.strip():
+        resolved_tz = timezone_id.strip()
 
     # --- CAMOUFOX LAUNCH PIPELINE ---
     if eng_clean == "camoufox":
@@ -590,6 +640,8 @@ def launch_browser_context(
 
         if proxy:
             launch_kw["proxy"] = proxy
+        if resolved_tz:
+            launch_kw["timezone_id"] = resolved_tz
 
         log_fn(f"[BrowserManager] Launching Mozilla Firefox (Incognito: {incognito}, Display: {os.environ.get('DISPLAY')})")
         context = pw_driver.firefox.launch_persistent_context(**launch_kw)
@@ -639,6 +691,8 @@ def launch_browser_context(
 
         if proxy:
             launch_kw["proxy"] = proxy
+        if resolved_tz:
+            launch_kw["timezone_id"] = resolved_tz
 
         if extra_args:
             launch_kw["args"] = extra_args
@@ -683,6 +737,8 @@ def launch_browser_context(
             )
             if proxy:
                 kwargs["proxy"] = proxy
+            if resolved_tz:
+                kwargs["timezone_id"] = resolved_tz
 
             try:
                 context = pw_driver.chromium.launch_persistent_context(**kwargs)

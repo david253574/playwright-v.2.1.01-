@@ -16,7 +16,9 @@ STEALTH_ARGS = [
     "--disable-backgrounding-occluded-windows",
     "--disable-renderer-backgrounding",
     "--ignore-gpu-blocklist",
-    "--enable-features=Vulkan"
+    "--enable-features=Vulkan",
+    "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+    "--disable-quic"
 ]
 
 STRIP_AUTOMATION_ARGS = [
