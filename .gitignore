@@ -97,6 +97,7 @@ current_suspension_status.json
 scratch*
 *dump*
 *.txt
+!requirements.txt
 *network*.json
 *lock
 startup-*.js

@@ -1568,6 +1568,190 @@ def handle_full_post_sms_flow(x_page, x_context, creds, log_fn=print, max_wait_s
         
     return bool(auth_cookie) or ("/home" in x_page.url)
 
+
+def wait_for_manual_face_challenge(x_page, account_id, creds, dialog=None, log_fn=print, max_wait_sec=300):
+    """
+    Detects X's biometric/face liveness challenge ('Confirm you're a human' / 'Confirm with Face').
+    Instead of closing Chrome immediately, keeps the browser window open and brings it to front
+    so the human operator can complete the check manually within max_wait_sec.
+    """
+    cur_url = (getattr(x_page, "url", "") or "").lower()
+    if dialog is None:
+        dialog = x_page.locator('div[role="dialog"]').first
+    dialog_text = ""
+    try:
+        dialog_text = dialog.inner_text() if dialog.is_visible(timeout=500) else x_page.inner_text("body")
+    except Exception:
+        pass
+    face_btn = x_page.locator('button:has-text("Confirm with Face"), div[role="button"]:has-text("Confirm with Face")').first
+    is_face = (
+        "face_liveness" in cur_url
+        or "confirm with face" in dialog_text.lower()
+        or "confirm you're a human" in dialog_text.lower()
+        or face_btn.is_visible(timeout=500)
+    )
+    if not is_face:
+        return False
+
+    log_fn("[Security Notice] Twitter Prelude Biometric / Face verification challenge detected ('Confirm you're a human').")
+    try:
+        x_page.bring_to_front()
+    except Exception:
+        pass
+    try:
+        x_page.screenshot(path=f"captcha_{account_id}.png")
+        x_page.screenshot(path="captcha_alert.png")
+    except Exception:
+        pass
+    try:
+        with open("bot_status.json", "w") as sf:
+            json.dump({"profile": account_id, "username": creds.get("username", ""), "status": "Biometric / Face Challenge (Manual Operator Required)"}, sf)
+    except Exception:
+        pass
+    try:
+        from telegram_notifier import send_challenge_alert
+        send_challenge_alert("Biometric / Face Verification (Manual Required)", creds.get("username", account_id), screenshot_path="captcha_alert.png")
+    except Exception as te:
+        log_fn(f"[Telegram Notice] Alert could not be dispatched: {te}")
+
+    halted_shot = f"face_challenge_{account_id}_manual.png"
+    try:
+        x_page.screenshot(path=halted_shot)
+        log_fn(f"Preserved diagnostic screenshot: {halted_shot}")
+    except Exception as se:
+        log_fn(f"[Screenshot Notice] Could not capture diagnostic screenshot: {se}")
+
+    log_fn(f"SAFETY GATE ENFORCED: Keeping Chrome open up to {max_wait_sec}s for manual operator completion on [{account_id}]...")
+    start_t = time.time()
+    last_log_t = start_t
+    code_sel = (
+        'input.jf-code-input-field, input[name="code"], input[name="verfication_code"], '
+        'input[name="verification_code"], input[autocomplete="one-time-code"], '
+        'input[data-testid="ocfEnterTextTextInput"]'
+    )
+    while time.time() - start_t < max_wait_sec:
+        if x_page.is_closed():
+            raise RuntimeError("Registration browser window was closed by user.")
+        time.sleep(2.0)
+
+        try:
+            if x_page.locator(code_sel).first.is_visible(timeout=200):
+                log_fn("Face verification cleared — SMS verification code screen detected!")
+                return True
+            if x_page.locator('input[name="password"]:visible').first.is_visible(timeout=200):
+                log_fn("Face verification cleared — account setup screen detected!")
+                return True
+        except Exception:
+            pass
+
+        still_face = False
+        try:
+            cur_u = (getattr(x_page, "url", "") or "").lower()
+            if "face_liveness" in cur_u or face_btn.is_visible(timeout=200):
+                still_face = True
+            else:
+                txt_now = (dialog.inner_text() if dialog.is_visible(timeout=200) else x_page.inner_text("body")).lower()
+                if "confirm with face" in txt_now or "confirm you're a human" in txt_now:
+                    still_face = True
+        except Exception:
+            pass
+
+        if not still_face:
+            time.sleep(1.5)
+            log_fn(f"Face verification cleared after {int(time.time() - start_t)}s! Resuming creation...")
+            try:
+                from telegram_notifier import send_challenge_resolved
+                send_challenge_resolved("Biometric / Face Verification", creds.get("username", account_id))
+            except Exception:
+                pass
+            return True
+
+        elapsed = int(time.time() - start_t)
+        if time.time() - last_log_t >= 20:
+            last_log_t = time.time()
+            log_fn(f"Waiting for manual face challenge completion... ({elapsed}s / {max_wait_sec}s)")
+
+    raise IdentityVerificationChallengeError(
+        f"Identity-verification challenge timed out after {max_wait_sec}s for account [{account_id}]."
+    )
+
+
+def handle_post_phone_submit_gates(x_page, account_id, creds, dialog=None, log_fn=print):
+    """
+    Handles modals, birthday prompts, face verification waits, and Arkose captchas
+    immediately after submitting a phone number in X JoinFlow.
+    """
+    dismiss_leave_signup_if_present(x_page, log_fn=log_fn)
+    dismiss_error_retry_modals_if_present(x_page, log_fn=log_fn)
+    handle_connect_friends_if_present(x_page, log_fn=log_fn)
+
+    ok_modal = x_page.locator(
+        'button[data-testid="confirmationSheetConfirm"]:has-text("OK"):visible, '
+        'button[data-testid="confirmationSheetConfirm"]:has-text("Ok"):visible, '
+        'button[data-testid="confirmationSheetConfirm"]:has-text("Verify"):visible, '
+        'div[role="button"][data-testid="confirmationSheetConfirm"]:has-text("OK"):visible, '
+        'button:text-is("OK"):visible, '
+        'button:text-is("Ok"):visible, '
+        'div[role="button"]:text-is("OK"):visible, '
+        'button:has-text("Verify"):visible'
+    ).first
+    if ok_modal.is_visible(timeout=3000):
+        log_fn("Confirming phone verification dispatch modal (OK)...")
+        human_click(x_page, ok_modal)
+        time.sleep(2.0)
+
+    handle_connect_friends_if_present(x_page, log_fn=log_fn)
+    fill_birthday_if_present(x_page, creds, log_fn)
+
+    wait_for_manual_face_challenge(x_page, account_id, creds, dialog=dialog, log_fn=log_fn, max_wait_sec=300)
+
+    captcha_frame = x_page.locator('iframe[src*="arkoselabs"], iframe[title*="challenge" i], div:has-text("Authenticate your account")').first
+    if captcha_frame.is_visible(timeout=3000):
+        log_fn("[Security Check] Arkose Labs Captcha detected. Capturing screenshot...")
+        try:
+            x_page.bring_to_front()
+            x_page.screenshot(path=f"captcha_{account_id}.png")
+            x_page.screenshot(path="captcha_alert.png")
+        except Exception:
+            pass
+        try:
+            with open("bot_status.json", "w") as sf:
+                json.dump({"profile": account_id, "username": creds["username"], "status": "Captcha Challenge"}, sf)
+        except Exception:
+            pass
+        try:
+            from telegram_notifier import send_challenge_alert, send_challenge_resolved
+            send_challenge_alert("Arkose Captcha Puzzle", creds.get("username", account_id), screenshot_path="captcha_alert.png")
+        except Exception as te:
+            log_fn(f"[Telegram Notice] Alert could not be dispatched: {te}")
+
+        log_fn("Pausing up to 300s for puzzle resolution via live screen...")
+        for _ in range(60):
+            if x_page.is_closed():
+                raise RuntimeError("Registration browser window was closed by user.")
+            time.sleep(5)
+            if not captcha_frame.is_visible():
+                log_fn("Captcha cleared, proceeding!")
+                try:
+                    from telegram_notifier import send_challenge_resolved
+                    send_challenge_resolved("Arkose Captcha Puzzle", creds.get("username", account_id))
+                except Exception:
+                    pass
+                if os.path.exists("captcha_alert.png"):
+                    try:
+                        os.remove("captcha_alert.png")
+                    except Exception:
+                        pass
+                break
+
+    # Re-check confirmation modal / birthday in case they appeared right after solving a challenge
+    if ok_modal.is_visible(timeout=1500):
+        log_fn("Confirming phone verification dispatch modal (OK)...")
+        human_click(x_page, ok_modal)
+        time.sleep(2.0)
+    fill_birthday_if_present(x_page, creds, log_fn, timeout=1500)
+
+
 def create_twitter_account(custom_id=None, custom_name=None, custom_username=None, custom_password=None, bio=None, website=None, log_fn=print, avatar_path=None, browser_engine="chrome", incognito=True, manual_phone=None, pin_callback=None, **kwargs):
     """
     Executes the full automated account creation pipeline:
@@ -1729,48 +1913,7 @@ def create_twitter_account(custom_id=None, custom_name=None, custom_username=Non
                     raise Exception(f"Manual phone +1 {us_phone_10} was rejected by Twitter. Please try a different number.")
                 log_fn(f"Phone +1 {us_phone_10} accepted by registration system!")
 
-                # Dismiss OK / confirmation modals
-                dismiss_leave_signup_if_present(x_page, log_fn=log_fn)
-                handle_connect_friends_if_present(x_page, log_fn=log_fn)
-                ok_modal = x_page.locator(
-                    'button[data-testid="confirmationSheetConfirm"]:has-text("OK"):visible, '
-                    'button[data-testid="confirmationSheetConfirm"]:has-text("Ok"):visible, '
-                    'button[data-testid="confirmationSheetConfirm"]:has-text("Verify"):visible, '
-                    'div[role="button"][data-testid="confirmationSheetConfirm"]:has-text("OK"):visible, '
-                    'button:text-is("OK"):visible, '
-                    'button:text-is("Ok"):visible, '
-                    'div[role="button"]:text-is("OK"):visible, '
-                    'button:has-text("Verify"):visible'
-                ).first
-                if ok_modal.is_visible(timeout=3000):
-                    log_fn("Confirming phone verification dispatch modal (OK)...")
-                    human_click(x_page, ok_modal)
-                    time.sleep(2.0)
-
-                handle_connect_friends_if_present(x_page, log_fn=log_fn)
-                fill_birthday_if_present(x_page, creds, log_fn)
-
-                # Security checks in manual mode too
-                dialog_text = dialog.inner_text() if dialog.is_visible() else ""
-                face_btn = x_page.locator('button:has-text("Confirm with Face"), div[role="button"]:has-text("Confirm with Face")').first
-                if "Confirm with Face" in dialog_text or "Confirm you're a human" in dialog_text or face_btn.is_visible():
-                    x_page.screenshot(path=f"captcha_{account_id}.png")
-                    log_fn(f"SAFETY GATE ENFORCED: Identity-verification challenge detected for account [{account_id}].")
-                    raise IdentityVerificationChallengeError(
-                        f"Identity-verification challenge detected for account [{account_id}]. Manual operator handling required."
-                    )
-
-                captcha_frame = x_page.locator('iframe[src*="arkoselabs"], iframe[title*="challenge" i], div:has-text("Authenticate your account")').first
-                if captcha_frame.is_visible(timeout=3000):
-                    log_fn("[Security Check] Arkose Labs Captcha detected. Pausing up to 300s for puzzle resolution...")
-                    x_page.screenshot(path=f"captcha_{account_id}.png")
-                    for _ in range(60):
-                        if x_page.is_closed():
-                            raise RuntimeError("Registration browser window was closed by user.")
-                        time.sleep(5)
-                        if not captcha_frame.is_visible():
-                            log_fn("Captcha cleared, proceeding!")
-                            break
+                handle_post_phone_submit_gates(x_page, account_id, creds, dialog=dialog, log_fn=log_fn)
 
                 # NOW wait for the user to enter the PIN via the callback
                 log_fn(f"[Manual Phone Mode] SMS PIN dispatched to +1 {us_phone_10}. Waiting for PIN entry from UI...")
@@ -1869,93 +2012,7 @@ def create_twitter_account(custom_id=None, custom_name=None, custom_username=Non
                     else:
                         log_fn(f"Phone +1 {us_phone_10} accepted by registration system!")
 
-                    # Dismiss confirmation modal (e.g. "We'll text your verification code...")
-                    # Note: must match exact text "OK" so it never mistakenly clicks "Accept all cookies" or "Leave"!
-                    dismiss_leave_signup_if_present(x_page, log_fn=log_fn)
-                    handle_connect_friends_if_present(x_page, log_fn=log_fn)
-                    ok_modal = x_page.locator(
-                        'button[data-testid="confirmationSheetConfirm"]:has-text("OK"):visible, '
-                        'button[data-testid="confirmationSheetConfirm"]:has-text("Ok"):visible, '
-                        'button[data-testid="confirmationSheetConfirm"]:has-text("Verify"):visible, '
-                        'div[role="button"][data-testid="confirmationSheetConfirm"]:has-text("OK"):visible, '
-                        'button:text-is("OK"):visible, '
-                        'button:text-is("Ok"):visible, '
-                        'div[role="button"]:text-is("OK"):visible, '
-                        'button:has-text("Verify"):visible'
-                    ).first
-                    if ok_modal.is_visible(timeout=3000):
-                        log_fn("Confirming phone verification dispatch modal (OK)...")
-                        human_click(x_page, ok_modal)
-                        time.sleep(2.0)
-
-                    # Check for friends prompt if presented around phone submit
-                    handle_connect_friends_if_present(x_page, log_fn=log_fn)
-
-                    # Birthday Step (if prompted before or around verification)
-                    fill_birthday_if_present(x_page, creds, log_fn)
-
-                    # Check for Security Verification (Face Liveness or Captcha)
-                    dialog_text = dialog.inner_text() if dialog.is_visible() else ""
-                    face_btn = x_page.locator('button:has-text("Confirm with Face"), div[role="button"]:has-text("Confirm with Face")').first
-                    if "Confirm with Face" in dialog_text or "Confirm you're a human" in dialog_text or face_btn.is_visible():
-                        log_fn("[Security Notice] Twitter Prelude Biometric / Face verification challenge detected ('Confirm you\'re a human').")
-                        x_page.screenshot(path=f"captcha_{account_id}.png")
-                        x_page.screenshot(path="captcha_alert.png")
-                        try:
-                            with open("bot_status.json", "w") as sf:
-                                json.dump({"profile": account_id, "username": creds["username"], "status": "Biometric / Face Challenge (Manual Operator Required)"}, sf)
-                        except Exception: pass
-
-                        try:
-                            from telegram_notifier import send_challenge_alert
-                            send_challenge_alert("Biometric / Face Verification (Manual Required)", creds.get("username", account_id), screenshot_path="captcha_alert.png")
-                        except Exception as te:
-                            log_fn(f"[Telegram Notice] Alert could not be dispatched: {te}")
-
-                        halted_shot = f"face_challenge_{account_id}_manual.png"
-                        try:
-                            x_page.screenshot(path=halted_shot)
-                            log_fn(f"Preserved diagnostic screenshot: {halted_shot}")
-                        except Exception as se:
-                            log_fn(f"[Screenshot Notice] Could not capture diagnostic screenshot: {se}")
-
-                        log_fn(f"SAFETY GATE ENFORCED: Automated interaction halted for account [{account_id}].")
-                        log_fn("Camera availability will not bypass verification. Manual operator handling required.")
-                        raise IdentityVerificationChallengeError(
-                            f"Identity-verification challenge detected for account [{account_id}]. Automated interaction halted; manual operator handling required."
-                        )
-
-                    captcha_frame = x_page.locator('iframe[src*="arkoselabs"], iframe[title*="challenge" i], div:has-text("Authenticate your account")').first
-                    if captcha_frame.is_visible(timeout=3000):
-                        log_fn("[Security Check] Arkose Labs Captcha detected. Capturing screenshot...")
-                        x_page.screenshot(path=f"captcha_{account_id}.png")
-                        x_page.screenshot(path="captcha_alert.png")
-                        try:
-                            with open("bot_status.json", "w") as sf:
-                                json.dump({"profile": account_id, "username": creds["username"], "status": "Captcha Challenge"}, sf)
-                        except Exception: pass
-
-                        try:
-                            from telegram_notifier import send_challenge_alert, send_challenge_resolved
-                            send_challenge_alert("Arkose Captcha Puzzle", creds.get("username", account_id), screenshot_path="captcha_alert.png")
-                        except Exception as te:
-                            log_fn(f"[Telegram Notice] Alert could not be dispatched: {te}")
-
-                        log_fn("Pausing up to 300s for puzzle resolution via live screen...")
-                        for _ in range(60):
-                            if x_page.is_closed():
-                                raise RuntimeError("Registration browser window was closed by user.")
-                            time.sleep(5)
-                            if not captcha_frame.is_visible():
-                                log_fn("Captcha cleared, proceeding!")
-                                try:
-                                    from telegram_notifier import send_challenge_resolved
-                                    send_challenge_resolved("Arkose Captcha Puzzle", creds.get("username", account_id))
-                                except Exception: pass
-                                if os.path.exists("captcha_alert.png"):
-                                    try: os.remove("captcha_alert.png")
-                                    except Exception: pass
-                                break
+                    handle_post_phone_submit_gates(x_page, account_id, creds, dialog=dialog, log_fn=log_fn)
 
                     # SMS Verification Code Retrieval
                     log_fn(f"Waiting for SMS verification code dispatch to {phone_number}...")
@@ -1984,19 +2041,57 @@ def create_twitter_account(custom_id=None, custom_name=None, custom_username=Non
                 if not sms_code:
                     raise Exception("Failed to acquire SMS verification code after multiple attempts.")
             
-            code_input = x_page.locator('input.jf-code-input-field, input[name="code"], input[autocomplete="one-time-code"], input[placeholder*="code" i], input[data-testid="ocfEnterTextTextInput"]').first
-            code_input.wait_for(state="visible", timeout=20000)
-            log_fn(f"Injecting SMS verification code: {sms_code}...")
-            human_click(x_page, code_input)
-            human_type(code_input, sms_code)
-            time.sleep(1.0)
-            try: code_input.press("Enter")
-            except: pass
-            
-            code_submit = x_page.locator('button:has(p:has-text("Continue")), button[type="submit"]:has-text("Continue"), button:has-text("Continue"), button:has-text("Next"), button:has-text("Verify")').last
-            if code_submit.is_visible(timeout=3000):
-                human_click(x_page, code_submit)
-            time.sleep(4.0)
+            code_selector = (
+                'input.jf-code-input-field, input[name="code"], input[name="verfication_code"], '
+                'input[name="verification_code"], input[autocomplete="one-time-code"], '
+                'input[placeholder*="code" i], input[data-testid="ocfEnterTextTextInput"], '
+                'input[inputmode="numeric"]'
+            )
+            code_input = x_page.locator(code_selector).first
+            code_boxes_loc = x_page.locator('input[maxlength="1"]:visible')
+            already_past_code = False
+
+            for _ in range(45):
+                if x_page.is_closed():
+                    raise RuntimeError("Registration browser window was closed by user.")
+                dismiss_leave_signup_if_present(x_page, log_fn=log_fn)
+                handle_connect_friends_if_present(x_page, log_fn=log_fn)
+                wait_for_manual_face_challenge(x_page, account_id, creds, dialog=dialog, log_fn=log_fn, max_wait_sec=300)
+
+                if code_input.is_visible(timeout=400) or len([b for b in code_boxes_loc.all() if b.is_visible()]) >= 6:
+                    break
+                if x_page.locator('input[name="password"]:visible, #jf-date-date_of_birth-month:visible').first.is_visible(timeout=300) or "/home" in x_page.url:
+                    already_past_code = True
+                    break
+                time.sleep(1.0)
+
+            if not already_past_code:
+                visible_boxes = [b for b in code_boxes_loc.all() if b.is_visible()]
+                if len(visible_boxes) >= 6:
+                    log_fn(f"Injecting SMS verification code across {len(visible_boxes)} digit boxes: {sms_code}...")
+                    clean_digits = re.sub(r'\D', '', str(sms_code))
+                    for idx, digit in enumerate(clean_digits[:len(visible_boxes)]):
+                        try:
+                            visible_boxes[idx].click()
+                            visible_boxes[idx].fill(digit)
+                            time.sleep(0.08)
+                        except Exception:
+                            pass
+                else:
+                    code_input.wait_for(state="visible", timeout=15000)
+                    log_fn(f"Injecting SMS verification code: {sms_code}...")
+                    human_click(x_page, code_input)
+                    human_type(code_input, sms_code)
+                    time.sleep(1.0)
+                    try:
+                        code_input.press("Enter")
+                    except Exception:
+                        pass
+
+                code_submit = x_page.locator('button:has(p:has-text("Continue")), button[type="submit"]:has-text("Continue"), button:has-text("Continue"), button:has-text("Next"), button:has-text("Verify")').last
+                if code_submit.is_visible(timeout=3000):
+                    human_click(x_page, code_submit)
+                time.sleep(4.0)
 
             # Dismiss any 'Leave sign up?' and handle 'Connect with friends' if prompted immediately
             dismiss_leave_signup_if_present(x_page, log_fn=log_fn)
