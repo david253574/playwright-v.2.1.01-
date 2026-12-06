@@ -5164,6 +5164,7 @@ if page in ["Publish Dashboard", "Content Framework"]:
                                 "id": f"{base_job_id}_{job_tag}_{i}",
                                 "scheduled_datetime": job_dt.isoformat(),
                                 "job_type": "individual_promo" if is_individual_promo else "standard_post",
+                                "ai_vault_run": is_organic_vault_run,
                                 "amy_only": is_amy_only_run,
                                 "pin_post": auto_pin_post if is_individual_promo else False,
                                 # Amy-only (Recurring Vault Run) must NEVER append tracking links
