@@ -2,8 +2,6 @@ import re
 import url_tracker
 import streamlit as st
 st.set_page_config(page_title="Assistive Workspace Dashboard", layout="wide")
-import streamlit as st
-import leads_ui
 import json
 import os
 import subprocess
@@ -37,11 +35,14 @@ import json
 import os
 import random
 import time
-try:
-    from patchright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
-except ImportError:
-    from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
-from playwright_stealth import Stealth
+def _get_playwright():
+    """Lazy-imports sync_playwright and PlaywrightTimeoutError only when browser automation runs."""
+    try:
+        from patchright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
+    except ImportError:
+        from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
+    return sync_playwright, PlaywrightTimeoutError
+
 import community_variator
 
 def safe_launch_persistent_context(p, **launch_kw):
@@ -99,6 +100,7 @@ def is_session_locked(user_data_dir):
 
 def setup_persistent_session(user_data_path, target_login_url="https://x.com"):
     """Launches a visible browser for initial login and waits for the user to close it."""
+    sync_playwright, PlaywrightTimeoutError = _get_playwright()
     with sync_playwright() as p:
         context = None
         if is_session_locked(user_data_path):
@@ -331,6 +333,7 @@ def force_join_community(profile, comm_url):
     if is_session_locked(user_data_dir):
         return False, "Browser session is locked by another task. Please close other browser instances."
 
+    sync_playwright, _ = _get_playwright()
     with sync_playwright() as p:
         context = None
         try:
@@ -454,6 +457,7 @@ def fetch_joined_communities(profile):
     user_data_dir = profile.get("user_data_dir")
     communities = {}
     
+    sync_playwright, _ = _get_playwright()
     with sync_playwright() as p:
         context = None
         if is_session_locked(user_data_dir):
@@ -580,6 +584,7 @@ def fetch_joined_communities_manual(profile):
     user_data_dir = profile.get("user_data_dir")
     communities = {}
     
+    sync_playwright, PlaywrightTimeoutError = _get_playwright()
     with sync_playwright() as p:
         context = None
         page = None
@@ -714,6 +719,7 @@ def fetch_joined_communities_manual(profile):
 def check_cloudflare_status(profile):
     """Checks if an account is blocked by Cloudflare Turnstile/Security verification."""
     user_data_dir = profile.get("user_data_dir")
+    sync_playwright, _ = _get_playwright()
     with sync_playwright() as p:
         if is_session_locked(user_data_dir):
             return "Locked (Skipped)"
@@ -958,6 +964,7 @@ def check_suspension_status(profile):
             pass
 
     user_data_dir = profile.get("user_data_dir")
+    sync_playwright, _ = _get_playwright()
     with sync_playwright() as p:
         if is_session_locked(user_data_dir):
             return "Locked (Skipped)"
@@ -1263,6 +1270,7 @@ def process_profile(profile, user_tweet_text, uploaded_media_path=None, selected
     """Executes the automated posting sequence using headless persistent contexts."""
     user_data_dir = profile.get("user_data_dir")
     
+    sync_playwright, _ = _get_playwright()
     with sync_playwright() as p:
         context = None
         if is_session_locked(user_data_dir):
@@ -2231,6 +2239,7 @@ def process_auto_responder(
     random.shuffle(shuffled_links)
     link_cursor = 0
     
+    sync_playwright, _ = _get_playwright()
     with sync_playwright() as p:
         context = None
         if is_session_locked(user_data_dir):
@@ -2980,15 +2989,20 @@ with st.sidebar:
 page = st.session_state.current_page
 
 
-def load_profiles():
+@st.cache_data(show_spinner=False)
+def _load_profiles_cached(_mtime):
     try:
-        with open("profiles.json", "r") as f: 
+        with open("profiles.json", "r") as f:
             profs = json.load(f)
             for p in profs:
                 p.setdefault("status", "Active")
             return profs
-    except FileNotFoundError: 
+    except FileNotFoundError:
         return []
+
+def load_profiles():
+    mtime = os.path.getmtime("profiles.json") if os.path.exists("profiles.json") else 0.0
+    return _load_profiles_cached(mtime)
 
 import queue_syncer
 sync_accounts_to_queued_jobs = queue_syncer.sync_accounts_to_queued_jobs
@@ -2996,6 +3010,7 @@ sync_accounts_to_queued_jobs = queue_syncer.sync_accounts_to_queued_jobs
 def save_profiles(data):
     with open("profiles.json", "w") as f: 
         json.dump(data, f, indent=4)
+    _load_profiles_cached.clear()
     try:
         sync_accounts_to_queued_jobs()
     except Exception: pass
@@ -3012,7 +3027,8 @@ profiles_data = load_profiles()
 
 COMMUNITY_ASSIGNMENTS_FILE = "community_assignments.json"
 
-def load_community_assignments():
+@st.cache_data(show_spinner=False)
+def _load_community_assignments_cached(_mtime):
     if os.path.exists(COMMUNITY_ASSIGNMENTS_FILE):
         try:
             with open(COMMUNITY_ASSIGNMENTS_FILE, "r") as f:
@@ -3021,10 +3037,15 @@ def load_community_assignments():
             pass
     return {}
 
+def load_community_assignments():
+    mtime = os.path.getmtime(COMMUNITY_ASSIGNMENTS_FILE) if os.path.exists(COMMUNITY_ASSIGNMENTS_FILE) else 0.0
+    return _load_community_assignments_cached(mtime)
+
 def save_community_assignments(assignments):
     try:
         with open(COMMUNITY_ASSIGNMENTS_FILE, "w") as f:
             json.dump(assignments, f, indent=4)
+        _load_community_assignments_cached.clear()
     except Exception:
         pass
 
@@ -3036,32 +3057,36 @@ if "drafted_comments" not in st.session_state:
 if "pool_selections" not in st.session_state:
     st.session_state.pool_selections = load_community_assignments()
 
-communities_cache = {}
-try:
-    with open("communities_cache.json", "r") as f:
-        import json
-        raw_cache = json.load(f)
-        active_ids = {p["id"] for p in profiles_data} if profiles_data else set()
-        communities_cache = {}
-        for k, v in raw_cache.items():
-            if k in active_ids:
-                if isinstance(v, dict):
-                    communities_cache[k] = v
-                elif isinstance(v, list):
-                    # Normalize list entries to dict
-                    d = {}
-                    for item in v:
-                        if isinstance(item, dict) and item.get("name"):
-                            d[item["name"]] = item
-                    communities_cache[k] = d
-                else:
-                    communities_cache[k] = {}
-        
-        # Auto-cleanup cache file if we found deleted accounts or normalized formats
-        if len(communities_cache) != len(raw_cache) or any(not isinstance(v, dict) for v in raw_cache.values()):
-            with open("communities_cache.json", "w") as out_f:
-                json.dump(communities_cache, out_f, indent=4)
-except: pass
+@st.cache_data(show_spinner=False)
+def _load_communities_cache_cached(_comm_mtime, _prof_mtime, active_ids_tuple):
+    cache = {}
+    try:
+        with open("communities_cache.json", "r") as f:
+            raw_cache = json.load(f)
+            active_ids = set(active_ids_tuple)
+            for k, v in raw_cache.items():
+                if k in active_ids:
+                    if isinstance(v, dict):
+                        cache[k] = v
+                    elif isinstance(v, list):
+                        d = {}
+                        for item in v:
+                            if isinstance(item, dict) and item.get("name"):
+                                d[item["name"]] = item
+                        cache[k] = d
+                    else:
+                        cache[k] = {}
+            if len(cache) != len(raw_cache) or any(not isinstance(v, dict) for v in raw_cache.values()):
+                with open("communities_cache.json", "w") as out_f:
+                    json.dump(cache, out_f, indent=4)
+    except Exception:
+        pass
+    return cache
+
+_comm_mtime = os.path.getmtime("communities_cache.json") if os.path.exists("communities_cache.json") else 0.0
+_prof_mtime = os.path.getmtime("profiles.json") if os.path.exists("profiles.json") else 0.0
+_active_ids_tuple = tuple(sorted(p["id"] for p in profiles_data)) if profiles_data else ()
+communities_cache = _load_communities_cache_cached(_comm_mtime, _prof_mtime, _active_ids_tuple)
 # -----------------------------------
 
 
@@ -3879,15 +3904,28 @@ if page in ["Publish Dashboard", "Content Framework"]:
             st.write("### Account Content Configuration")
             st.write("Click an account to edit its specific message, community pool, and media.")
             
-            # Action bar
-            cols_action = st.columns([1,1,1,1])
+            # Action bar + Pagination (prevents rendering 500+ widgets simultaneously)
+            cols_action = st.columns([1, 1, 1.5, 1])
             with cols_action[0]:
                 if st.button("Expand All", use_container_width=True): st.session_state.expand_all = True
             with cols_action[1]:
                 if st.button("Collapse All", use_container_width=True): st.session_state.expand_all = False
+            with cols_action[2]:
+                _pub_search = st.text_input("Filter accounts", placeholder="Search account ID...", label_visibility="collapsed", key="pub_acct_search").strip().lower()
+            _filtered_comm_items = [
+                (k, v) for k, v in communities_cache.items()
+                if not _pub_search or _pub_search in k.lower()
+            ]
+            _pub_page_size = 10
+            _pub_total_pages = max(1, (len(_filtered_comm_items) + _pub_page_size - 1) // _pub_page_size)
+            with cols_action[3]:
+                _pub_page = st.number_input(f"Page (1-{_pub_total_pages})", min_value=1, max_value=_pub_total_pages, value=1, step=1, label_visibility="collapsed", key="pub_acct_page")
+            _pub_start = (_pub_page - 1) * _pub_page_size
+            _paged_comm_items = _filtered_comm_items[_pub_start:_pub_start + _pub_page_size]
+            st.caption(f"Showing {len(_paged_comm_items)} of {len(_filtered_comm_items)} accounts (Page {_pub_page}/{_pub_total_pages})")
             
             df_data = []
-            for p_id, profile_comms in communities_cache.items():
+            for p_id, profile_comms in _paged_comm_items:
                 if profile_comms and isinstance(list(profile_comms.values())[0], dict):
                     sorted_comms = dict(sorted(profile_comms.items(), key=lambda item: item[1].get("members", 0), reverse=True))
                 else:
@@ -5691,6 +5729,19 @@ if page == "Manage Accounts":
         st.rerun()
         
     if profiles_data:
+        _ma_f1, _ma_f2, _ma_f3 = st.columns([0.55, 0.25, 0.20])
+        _ma_search = _ma_f1.text_input("Search profiles", placeholder="Filter by profile ID or username...", label_visibility="collapsed", key="ma_profile_search").strip().lower()
+        _filtered_profiles = [
+            p for p in profiles_data
+            if not _ma_search or _ma_search in p.get("id", "").lower() or _ma_search in p.get("username", "").lower()
+        ]
+        _ma_page_size = _ma_f2.selectbox("Per page", [15, 30, 60], index=0, label_visibility="collapsed", key="ma_page_size")
+        _ma_total_pages = max(1, (len(_filtered_profiles) + _ma_page_size - 1) // _ma_page_size)
+        _ma_page = _ma_f3.number_input(f"Page (1-{_ma_total_pages})", min_value=1, max_value=_ma_total_pages, value=1, step=1, label_visibility="collapsed", key="ma_page_num")
+        _ma_start = (_ma_page - 1) * _ma_page_size
+        _paged_profiles = _filtered_profiles[_ma_start:_ma_start + _ma_page_size]
+        st.caption(f"Showing {len(_paged_profiles)} of {len(_filtered_profiles)} profiles (Page {_ma_page}/{_ma_total_pages})")
+
         # Build Table
         col_t1, col_t2, col_t3, col_t4, col_t5 = st.columns([1.5, 1, 1.5, 1, 2])
         col_t1.caption("PROFILE")
@@ -5700,7 +5751,7 @@ if page == "Manage Accounts":
         col_t5.caption("ACTIONS")
         st.write("")
         
-        for p in profiles_data:
+        for p in _paged_profiles:
             p_id = p["id"]
             c1, c2, c3, c4, c5 = st.columns([1.5, 1, 1.5, 1, 2])
             
@@ -5762,12 +5813,13 @@ if page == "Manage Accounts":
     active_profiles = [p for p in profiles_data if p.get("status") != "Disabled"]
     active_profile_ids = [p["id"] for p in active_profiles]
     
-    comm_tab1, comm_tab2 = st.tabs([
+    _comm_tabs = [
         ":material/person_add: Select Accounts -> Choose Communities",
         ":material/filter_alt: Select Community -> Find Missing Accounts"
-    ])
+    ]
+    _comm_active_tab = st.segmented_control("Community Management Mode", _comm_tabs, default=_comm_tabs[0], label_visibility="collapsed", key="comm_mgmt_active_tab") or _comm_tabs[0]
     
-    with comm_tab1:
+    if _comm_active_tab == _comm_tabs[0]:
         st.write("Select one or more accounts and pick which communities they should join.")
         
         c_acc1, c_acc2 = st.columns([3, 1])
@@ -6009,7 +6061,7 @@ if page == "Manage Accounts":
         elif not target_comm_urls:
             st.info("Select or paste at least one community URL to proceed.")
 
-    with comm_tab2:
+    elif _comm_active_tab == _comm_tabs[1]:
         st.write("Select a single community from the catalog to see which active accounts are currently missing from it.")
         if all_communities:
             comm_options_tab2 = {c_url: f"{info['name']} ({c_url})" for c_url, info in all_communities.items()}
@@ -6729,6 +6781,7 @@ if page == "Promo Media":
             st.error(f"Invalid JSON format: {e}")
 
 if page == "Creator Leads":
+    import leads_ui
     leads_ui.render_leads_dashboard()
 
 if page == "Threads Engine":
@@ -6743,11 +6796,8 @@ if page == "Account Creator":
     from herosms_client import HeroSMSClient
     
     def render_batch_creator_ui(default_method="email_alias", key_prefix="batch_"):
-        import importlib
         import batch_account_creator
-        importlib.reload(batch_account_creator)
         import multi_email_manager
-        importlib.reload(multi_email_manager)
         runner = batch_account_creator.BatchAccountRunner.get_instance()
         b_status = runner.get_status()
         is_running = b_status.get("is_running", False)
@@ -7237,18 +7287,19 @@ if page == "Account Creator":
             st.markdown("**Provisioned Accounts in this Batch:**")
             st.dataframe(created_list, use_container_width=True)
             
-        # Live log terminal
-        b_logs = b_status.get("logs", [])
-        with st.expander(":material/terminal: Live Batch Execution Terminal Logs", expanded=is_running):
-            st.text_area("Live Terminal", value="\n".join(b_logs), height=250, key=f"{key_prefix}log_area", disabled=True)
-            if is_running and current_phase not in ["cooldown"]:
-                time.sleep(4)
-                st.rerun()
+        # Live log terminal (auto-refreshes via fragment without blocking or rerunning the full app)
+        @st.fragment(run_every=4 if (is_running and current_phase not in ["cooldown"]) else None)
+        def _render_live_batch_logs():
+            _cur_status = runner.get_status()
+            b_logs = _cur_status.get("logs", [])
+            with st.expander(":material/terminal: Live Batch Execution Terminal Logs", expanded=_cur_status.get("is_running", False)):
+                st.text_area("Live Terminal", value="\n".join(b_logs), height=250, key=f"{key_prefix}log_area", disabled=True)
+        _render_live_batch_logs()
 
     st.header(":material/person_add: Account Onboarding & Provisioning")
     st.write("Provision new accounts via automated SMS rental, email aliases with interactive verification, or directly authenticate existing accounts using credentials and 2FA Authenticator codes.")
     
-    tab_discord, tab_cred, tab_auto, tab_direct_email, tab_email, tab_multimaster, tab_batch = st.tabs([
+    _ac_tabs = [
         ":material/chat: Discord Unify-X Outlook Creator",
         ":material/key: Direct Credential Login (Username / 2FA TOTP)",
         ":material/smart_toy: Auto-Create via HeroSMS",
@@ -7256,9 +7307,10 @@ if page == "Account Creator":
         ":material/alternate_email: Create via Email Alias",
         ":material/upload_file: Multi-Master Alias Queue (.txt)",
         ":material/timer: Paced Batch Creator (Hourly Automation)"
-    ])
+    ]
+    _ac_active_tab = st.segmented_control("Onboarding Mode", _ac_tabs, default=_ac_tabs[0], label_visibility="collapsed", key="account_creator_active_tab") or _ac_tabs[0]
 
-    with tab_discord:
+    if _ac_active_tab == _ac_tabs[0]:
         st.subheader(":material/chat: Discord Unify-X Automated Account Creator")
         st.write("Provision X accounts automatically using disposable Outlook mailboxes and verification codes provided by the Unify - X Discord bot, with multi-browser cooldown rotation. **Accounts created here automatically skip Chat PIN / Passcode setup and are pushed directly to the Oracle VM.**")
 
@@ -7548,7 +7600,7 @@ if page == "Account Creator":
             if getattr(d_sess, "last_screenshot", None) and os.path.exists(d_sess.last_screenshot):
                 st.image(d_sess.last_screenshot, caption="Last Screen State", use_container_width=True)
     
-    with tab_cred:
+    elif _ac_active_tab == _ac_tabs[1]:
         login_mode = st.radio(
             "Authentication Pipeline Mode",
             options=[":material/person: Single Account Login", ":material/group_add: Batch / Multi-Account Provisioning"],
@@ -7916,7 +7968,7 @@ if page == "Account Creator":
                     st.error(f"Error during batch execution: {err_msg}")
                     st.code(tb, language="text")
 
-    with tab_auto:
+    elif _ac_active_tab == _ac_tabs[2]:
         st.subheader(":material/smart_toy: Automated Account Creator (HeroSMS / Manual Phone)")
         st.write("Autonomous Twitter / X account provisioner. Choose between fully automated HeroSMS number rental OR supply your own phone number. The bot executes registration via Join Flow with Native Google Chrome via Patchright on display :0, waits for the SMS PIN, extracts session tokens, seeds default booster communities, and auto-syncs the new account to the Oracle VM.")
 
@@ -8238,7 +8290,7 @@ if page == "Account Creator":
                     st.session_state.hero_manual_state = None
                     st.rerun()
 
-    with tab_direct_email:
+    elif _ac_active_tab == _ac_tabs[3]:
         st.subheader(":material/mark_email_unread: Direct Email Account Creator (Manual Code Entry)")
         st.write("Provision Twitter / X accounts by simply inputting your email address. The automation initializes registration on display `:0`, and when the verification code is dispatched, it waits for you to type it in below (or directly into the browser) before completing the account setup with password **`07058478793David=.`**.")
 
@@ -8448,7 +8500,7 @@ if page == "Account Creator":
             if d_sess.last_screenshot and os.path.exists(d_sess.last_screenshot):
                 st.image(d_sess.last_screenshot, caption=f"Live Browser Screen ({d_sess.status})", use_container_width=True)
 
-    with tab_email:
+    elif _ac_active_tab == _ac_tabs[4]:
         st.subheader(":material/alternate_email: Account Creator via Email Alias (Interactive Verification)")
         st.write("Provision Twitter / X accounts using email aliases that route directly into your primary Gmail inbox (e.g. Gmail Plus addressing or stealth dot tricks). Powered by the exact native Google Chrome stealth patch pipeline from Multi-Account Batch Onboarding on display :0 with hardware GPU rendering.")
         
@@ -8715,13 +8767,11 @@ if page == "Account Creator":
             else:
                 st.info("No email aliases registered yet.")
 
-    with tab_multimaster:
+    elif _ac_active_tab == _ac_tabs[5]:
         st.subheader(":material/upload_file: Multi-Master Email Alias Hub & Vault")
         st.write("Manage your master mailboxes once in the vault, then upload pure, clean `.txt` files containing only raw email aliases. The bot automatically pairs aliases with their master mailboxes, shuffles among them, and enforces a strict 1-hour cooldown per master.")
 
-        import importlib
         import multi_email_manager
-        importlib.reload(multi_email_manager)
         sched_tab = multi_email_manager.MultiMasterScheduler()
         vault_data = multi_email_manager.load_master_vault()
         s_data = sched_tab.get_summary()
@@ -8945,7 +8995,7 @@ if page == "Account Creator":
         st.markdown("#### Automated Execution Engine")
         render_batch_creator_ui(default_method="multi_alias_file", key_prefix="batch_tab_multi_")
 
-    with tab_batch:
+    elif _ac_active_tab == _ac_tabs[6]:
         st.subheader(":material/timer: Paced Batch Account Creator (Hourly Automation)")
         st.write("Autonomous multi-account provisioner with natural anti-detection pacing. Creates accounts at an hourly interval with randomized human jitter to safely build your bot network without triggering IP velocity traps or Arkose verification spikes.")
         st.divider()

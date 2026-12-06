@@ -210,8 +210,8 @@ def render_threads_dashboard():
 
     st.divider()
 
-    # Main Navigation Tabs
-    tab_publish, tab_schedule, tab_text_vault, tab_photo_vault, tab_messages, tab_profile, tab_session, tab_health, tab_stealth = st.tabs([
+    # Main Navigation Tabs (lazy-rendered so only the active section executes)
+    _threads_tabs = [
         "Create Post",
         "Scheduled Posts",
         "NSFW Text Vault",
@@ -221,12 +221,13 @@ def render_threads_dashboard():
         "Session & Tokens",
         "Account Health & Flags",
         "Stealth Diagnostics",
-    ])
+    ]
+    _threads_active_tab = st.segmented_control("Threads Section", _threads_tabs, default=_threads_tabs[0], label_visibility="collapsed", key="threads_active_tab") or _threads_tabs[0]
 
     # =========================================================================
     # TAB 1: CREATE POST (COMPOSER)
     # =========================================================================
-    with tab_publish:
+    if _threads_active_tab == _threads_tabs[0]:
         st.subheader("Create & Publish Thread")
         st.write("Publish posts manually or deal instantly from the **NSFW Text Vault** and **Photo Vault**.")
 
@@ -423,7 +424,7 @@ def render_threads_dashboard():
     # =========================================================================
     # TAB 2: SCHEDULED POSTS
     # =========================================================================
-    with tab_schedule:
+    elif _threads_active_tab == _threads_tabs[1]:
         st.subheader("Scheduled Threads & Vault Dispatcher")
         st.write("Schedule upcoming Threads posts. Each post automatically pulls its text from the **NSFW Text Vault** and its photo from the **Photo Vault**.")
 
@@ -663,7 +664,7 @@ def render_threads_dashboard():
     # =========================================================================
     # TAB 3: NSFW TEXT VAULT
     # =========================================================================
-    with tab_text_vault:
+    elif _threads_active_tab == _threads_tabs[2]:
         st.subheader("NSFW Text Vault Management")
         st.write("Manage suggestive, spicy, and teasing drafts stored in `threads_nsfw_vault.json`. The scheduler and composer draw from this vault.")
 
@@ -766,7 +767,7 @@ def render_threads_dashboard():
     # =========================================================================
     # TAB 4: PHOTO VAULT
     # =========================================================================
-    with tab_photo_vault:
+    elif _threads_active_tab == _threads_tabs[3]:
         st.subheader("Amy Photo Vault Management")
         st.write("Media storage in `threads_image_vault/` populated with photos from `/home/david/Desktop/amyphotos`. Automatically paired with scheduled threads.")
 
@@ -816,7 +817,7 @@ def render_threads_dashboard():
     # =========================================================================
     # TAB 5: MESSAGE REQUESTS & DMS
     # =========================================================================
-    with tab_messages:
+    elif _threads_active_tab == _threads_tabs[4]:
         st.subheader("Message Requests & DMs")
         st.write("Inspect pending message requests, automatically dismiss onboarding prompts, accept conversations, and send humanized replies.")
 
@@ -919,7 +920,7 @@ def render_threads_dashboard():
     # =========================================================================
     # TAB 6: EDIT PROFILE
     # =========================================================================
-    with tab_profile:
+    elif _threads_active_tab == _threads_tabs[5]:
         st.subheader("Edit Threads Profile")
         st.write("Update profile picture and bio using Meta's Barcelona GraphQL mutation protocol.")
 
@@ -1165,7 +1166,7 @@ def render_threads_dashboard():
     # =========================================================================
     # TAB 7: SESSION & TOKENS
     # =========================================================================
-    with tab_session:
+    elif _threads_active_tab == _threads_tabs[6]:
         st.subheader("Meta SSO & Multi-Account Profiles")
         st.write("Manage cross-domain SSO tokens (`sessionid`, `csrftoken`, `mid`, `ig_did`, `ds_user_id`) for multiple Threads accounts with complete browser isolation.")
 
@@ -1337,7 +1338,7 @@ def render_threads_dashboard():
     # =========================================================================
     # TAB 8: ACCOUNT HEALTH & FLAGS
     # =========================================================================
-    with tab_health:
+    elif _threads_active_tab == _threads_tabs[7]:
         st.subheader("Account Health, Suspension & Flag Monitor")
         st.write(
             "Inspects Meta Threads accounts for **suspensions**, **community guideline violations**, "
@@ -1494,7 +1495,7 @@ def render_threads_dashboard():
     # =========================================================================
     # TAB 9: STEALTH DIAGNOSTICS
     # =========================================================================
-    with tab_stealth:
+    elif _threads_active_tab == _threads_tabs[8]:
         st.subheader("Anti-Bot & Hardware Coherence")
         st.write("Verifies Mesa hardware acceleration, dynamic binary version alignment, and CDP runtime leak elimination.")
 
