@@ -204,27 +204,8 @@ def setup_persistent_session(user_data_path, target_login_url="https://x.com"):
 def inject_auth_token_cookie(user_data_dir, token_val):
     if not token_val or not token_val.strip():
         return True, ""
-    try:
-        import os
-        import time
-        from playwright.sync_api import sync_playwright
-        os.makedirs(user_data_dir, exist_ok=True)
-        with sync_playwright() as pw:
-            b = pw.chromium.launch_persistent_context(
-                user_data_dir=user_data_dir,
-                headless=True,
-                args=["--disable-blink-features=AutomationControlled", "--enable-unsafe-webgpu", "--ignore-gpu-blocklist", "--enable-features=Vulkan", "--use-angle=swiftshader", "--use-gl=swiftshader"]
-            )
-            exp = int(time.time()) + 31536000
-            b.add_cookies([
-                {"name": "auth_token", "value": token_val.strip(), "domain": ".x.com", "path": "/", "secure": True, "expires": exp},
-                {"name": "auth_token", "value": token_val.strip(), "domain": ".twitter.com", "path": "/", "secure": True, "expires": exp}
-            ])
-            time.sleep(1)
-            b.close()
-        return True, ""
-    except Exception as e:
-        return False, str(e)
+    from import_account import inject_auth_token_cookie as _inject_cookie
+    return _inject_cookie(user_data_dir, token_val)
 
 def extract_auth_token_from_cookies(user_data_dir):
     try:
@@ -5430,34 +5411,59 @@ if page == "Manage Accounts":
     # Add Profile Dialog
     @st.dialog("Add New Profile")
     def add_profile_modal():
-        st.write("Create a new account profile.")
-        p_id = st.text_input("Profile ID (e.g. tech_handle)")
-        username = st.text_input("Username/Email Address")
-        password = st.text_input("Password", type="password")
-        auth_token = st.text_input("Account Session Key (auth_token)", type="password", help="Optional: Paste the auth_token cookie to bypass login")
+        import import_account
+        st.write("Create a new account profile using credentials, an `auth_token`, or a Cookie-Editor JSON export.")
+        suggested_id = import_account.get_next_account_id()
+        p_id = st.text_input("Profile ID (e.g. account 25)", value=suggested_id)
+        username = st.text_input("Username/Email Address (Optional if importing cookies)")
+        password = st.text_input("Password (Optional if importing cookies)", type="password")
+        auth_token = st.text_input("Account Session Key (auth_token or Cookie JSON)", type="password", help="Optional: Paste auth_token or a Cookie JSON array to bypass login")
+        cookies_json = st.text_area(
+            "Cookies JSON (Optional — Cookie-Editor / Extension Export)",
+            height=130,
+            placeholder='[{"name": "auth_token", "value": "...", "domain": ".x.com", ...}]',
+            help="Paste the full JSON cookie list from Cookie-Editor or Playwright. Automatically extracts auth_token & ct0 and injects all cookies."
+        )
         user_data_dir = st.text_input("Storage Isolation Path", value=f"./user_data/{p_id}" if p_id else "./user_data/")
         
         if st.button("Save Profile", use_container_width=True):
-            if not p_id or not username or not password:
-                st.error("All credential attributes require active inputs.")
+            clean_pid = p_id.strip()
+            has_creds = bool(username.strip() and password)
+            has_session_input = bool(auth_token.strip() or cookies_json.strip())
+            if not clean_pid or (not has_creds and not has_session_input):
+                st.error("Provide a Profile ID along with either Username & Password or an auth_token / Cookies JSON.")
             else:
-                new_token = auth_token.strip()
-                if new_token:
-                    with st.spinner("Injecting session cookie..."):
-                        ok, err = inject_auth_token_cookie(user_data_dir, new_token)
+                new_token = ""
+                new_ct0 = ""
+                if has_session_input:
+                    with st.spinner("Injecting session cookies..."):
+                        try:
+                            ok, err, new_token, new_ct0, cookie_cnt = import_account.resolve_and_inject_session_cookies(
+                                user_data_dir,
+                                raw_token_input=auth_token,
+                                raw_cookies_json=cookies_json,
+                            )
+                        except ValueError as ve:
+                            st.error(str(ve))
+                            return
                         if not ok:
-                            st.warning(f"Failed to inject session cookie: {err}")
+                            st.error(f"Failed to inject session cookies: {err}")
+                            return
+                        if cookie_cnt > 1:
+                            st.info(f"Injected {cookie_cnt} cookies into `{user_data_dir}`.")
 
                 new_entry = {
-                    "id": p_id, 
-                    "username": username, 
+                    "id": clean_pid, 
+                    "username": username.strip() or clean_pid, 
                     "password": password, 
                     "user_data_dir": user_data_dir,
                     "auth_token": new_token,
                     "auth_token_added": bool(new_token),
                     "status": "Active"
                 }
-                updated_profiles = [p for p in profiles_data if p["id"] != p_id]
+                if new_ct0:
+                    new_entry["ct0"] = new_ct0
+                updated_profiles = [p for p in profiles_data if p["id"] != clean_pid]
                 updated_profiles.append(new_entry)
                 save_profiles(updated_profiles)
                 st.success("Profile created successfully!")
@@ -5486,13 +5492,21 @@ if page == "Manage Accounts":
                 save_profiles(profiles_data)
 
         auth_token = st.text_input(
-            "Account Session Key (auth_token)", 
+            "Account Session Key (auth_token or Cookie JSON)", 
             value=saved_auth_token, 
             type="password", 
-            help="Optional: Paste the auth_token cookie to bypass login"
+            help="Optional: Paste auth_token or a Cookie JSON array to bypass login"
         )
         if saved_auth_token:
             st.caption(f":material/key: Active Session Key: `{saved_auth_token[:8]}...{saved_auth_token[-6:]}`" if len(saved_auth_token) > 14 else ":material/key: Session Key is configured")
+
+        cookies_json = st.text_area(
+            "Import / Replace Cookies JSON (Optional — Cookie-Editor / Extension Export)",
+            height=120,
+            key=f"edit_cookies_json_{prof_id}",
+            placeholder='[{"name": "auth_token", "value": "...", "domain": ".x.com", ...}]',
+            help="Paste a Cookie-Editor or Playwright JSON cookie array to extract auth_token/ct0 and inject all cookies into this profile."
+        )
             
         user_data_dir = st.text_input("Storage Isolation Path", value=prof.get("user_data_dir", f"./user_data/{prof_id}"))
         
@@ -5563,26 +5577,54 @@ if page == "Manage Accounts":
 
         c_save, c_del = st.columns(2)
         if c_save.button("Save Changes", use_container_width=True):
-            if not username or not password:
-                st.error("Credentials cannot be empty.")
+            has_session_input = bool(auth_token.strip() or cookies_json.strip())
+            if not username.strip() or (not password and not has_session_input):
+                st.error("Provide a Username and either a Password or an auth_token / Cookies JSON.")
             else:
-                new_token = auth_token.strip()
-                # Inject cookie if new/changed, or if cookie was not yet added
-                if new_token and (new_token != prof.get("auth_token", "") or not prof.get("auth_token_added")):
-                    with st.spinner("Updating browser session cookie..."):
-                        ok, err = inject_auth_token_cookie(user_data_dir, new_token)
+                import import_account
+                new_token = prof.get("auth_token", "")
+                new_ct0 = prof.get("ct0", "")
+                token_is_json = auth_token.strip().startswith("[") or auth_token.strip().startswith("{")
+
+                if cookies_json.strip() or token_is_json:
+                    with st.spinner("Updating browser session cookies..."):
+                        try:
+                            ok, err, parsed_tok, parsed_ct0, cookie_cnt = import_account.resolve_and_inject_session_cookies(
+                                user_data_dir,
+                                raw_token_input=auth_token,
+                                raw_cookies_json=cookies_json,
+                            )
+                        except ValueError as ve:
+                            st.error(str(ve))
+                            return
                         if not ok:
-                            st.warning(f"Could not inject session cookie: {err}")
-                elif new_token:
-                    inject_auth_token_cookie(user_data_dir, new_token)
+                            st.error(f"Could not inject session cookies: {err}")
+                            return
+                        if parsed_tok:
+                            new_token = parsed_tok
+                        if parsed_ct0:
+                            new_ct0 = parsed_ct0
+                        if cookie_cnt:
+                            st.info(f"Injected {cookie_cnt} cookies into `{user_data_dir}`.")
+                else:
+                    new_token = auth_token.strip()
+                    if new_token and (new_token != prof.get("auth_token", "") or not prof.get("auth_token_added")):
+                        with st.spinner("Updating browser session cookie..."):
+                            ok, err = inject_auth_token_cookie(user_data_dir, new_token)
+                            if not ok:
+                                st.warning(f"Could not inject session cookie: {err}")
+                    elif new_token:
+                        inject_auth_token_cookie(user_data_dir, new_token)
 
                 updated_profiles = []
                 for p in profiles_data:
                     if p["id"] == prof_id:
-                        p["username"] = username
+                        p["username"] = username.strip()
                         p["password"] = password
                         p["auth_token"] = new_token
                         p["auth_token_added"] = bool(new_token)
+                        if new_ct0:
+                            p["ct0"] = new_ct0
                         p["user_data_dir"] = user_data_dir
                         p["status"] = status
                         p["display_name"] = target_disp_name

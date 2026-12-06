@@ -30,11 +30,137 @@ def get_next_account_id(profiles_path="profiles.json"):
                 return cand
         num += 1
 
-def inject_auth_token_cookie(user_data_dir, token_val):
-    """Injects auth_token cookie into Chromium persistent context storage."""
-    token_val = token_val.strip() if token_val else ""
-    if not token_val:
-        return False, "Token cannot be empty."
+def _build_default_x_cookies(name, value, exp=None):
+    """Creates standard .x.com and .twitter.com cookies for auth_token / ct0."""
+    exp_val = float(exp) if exp else float(int(time.time()) + 31536000)
+    return [
+        {"name": name, "value": value, "domain": ".x.com", "path": "/", "secure": True, "expires": exp_val},
+        {"name": name, "value": value, "domain": ".twitter.com", "path": "/", "secure": True, "expires": exp_val},
+    ]
+
+def normalize_cookies_for_playwright(raw_cookies):
+    """
+    Normalizes Cookie-Editor / browser extension / Playwright storage_state cookie dicts
+    into Playwright-compatible cookie dicts and extracts (auth_token, ct0).
+    """
+    if isinstance(raw_cookies, dict):
+        if isinstance(raw_cookies.get("cookies"), list):
+            items = raw_cookies["cookies"]
+        elif "name" in raw_cookies and "value" in raw_cookies:
+            items = [raw_cookies]
+        else:
+            items = []
+    elif isinstance(raw_cookies, list):
+        items = raw_cookies
+    else:
+        items = []
+
+    normalized = []
+    auth_token = ""
+    ct0 = ""
+    has_twitter_auth = False
+    has_twitter_ct0 = False
+
+    for c in items:
+        if not isinstance(c, dict):
+            continue
+        name = str(c.get("name") or "").strip()
+        if not name:
+            continue
+        value = "" if c.get("value") is None else str(c.get("value"))
+
+        domain = str(c.get("domain") or "").strip()
+        url = str(c.get("url") or "").strip()
+        if c.get("hostOnly") is True and domain.startswith("."):
+            domain = domain.lstrip(".")
+        if not domain and not url:
+            domain = ".x.com"
+
+        path = str(c.get("path") or "/")
+        secure = bool(c.get("secure", False))
+        http_only = bool(c.get("httpOnly", False))
+
+        cookie = {
+            "name": name,
+            "value": value,
+            "path": path,
+            "secure": secure,
+            "httpOnly": http_only,
+        }
+        if domain:
+            cookie["domain"] = domain
+        else:
+            cookie["url"] = url
+
+        raw_ss = c.get("sameSite")
+        if isinstance(raw_ss, str):
+            ss_l = raw_ss.strip().lower()
+            if ss_l in ("no_restriction", "none"):
+                if secure:
+                    cookie["sameSite"] = "None"
+            elif ss_l == "lax":
+                cookie["sameSite"] = "Lax"
+            elif ss_l == "strict":
+                cookie["sameSite"] = "Strict"
+
+        if not bool(c.get("session", False)):
+            raw_exp = c.get("expires") if c.get("expires") is not None else c.get("expirationDate")
+            if raw_exp is not None:
+                try:
+                    exp_num = float(raw_exp)
+                    if exp_num > 0:
+                        cookie["expires"] = exp_num
+                except (TypeError, ValueError):
+                    pass
+
+        normalized.append(cookie)
+
+        dom_l = domain.lower()
+        if name == "auth_token" and value:
+            if "twitter.com" in dom_l:
+                has_twitter_auth = True
+            if not auth_token or "x.com" in dom_l:
+                auth_token = value.strip()
+        elif name == "ct0" and value:
+            if "twitter.com" in dom_l:
+                has_twitter_ct0 = True
+            if not ct0 or "x.com" in dom_l:
+                ct0 = value.strip()
+
+    # Mirror auth_token / ct0 onto .twitter.com if only .x.com was exported
+    default_exp = float(int(time.time()) + 31536000)
+    if auth_token and not has_twitter_auth:
+        normalized.append({"name": "auth_token", "value": auth_token, "domain": ".twitter.com", "path": "/", "secure": True, "httpOnly": True, "expires": default_exp})
+    if ct0 and not has_twitter_ct0:
+        normalized.append({"name": "ct0", "value": ct0, "domain": ".twitter.com", "path": "/", "secure": True, "expires": default_exp})
+
+    return normalized, auth_token, ct0
+
+def parse_cookies_input(raw_input):
+    """
+    Parses either a raw auth_token string or a Cookie-Editor / Playwright JSON cookie string.
+    Returns (normalized_cookies, auth_token, ct0, is_json).
+    """
+    text = (raw_input or "").strip()
+    if not text:
+        return [], "", "", False
+
+    if text.startswith("[") or text.startswith("{"):
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError as je:
+            raise ValueError(f"Invalid Cookies JSON: {je}") from je
+        cookies, auth_token, ct0 = normalize_cookies_for_playwright(parsed)
+        if not cookies:
+            raise ValueError("Cookies JSON did not contain any valid cookie entries.")
+        return cookies, auth_token, ct0, True
+
+    return _build_default_x_cookies("auth_token", text), text, "", False
+
+def inject_cookies_into_profile(user_data_dir, cookies_list):
+    """Injects a list of Playwright-normalized cookies into Chromium persistent storage and state.json."""
+    if not cookies_list:
+        return False, "Cookie list cannot be empty."
     try:
         os.makedirs(user_data_dir, exist_ok=True)
         with sync_playwright() as pw:
@@ -50,16 +176,64 @@ def inject_auth_token_cookie(user_data_dir, token_val):
                     "--use-gl=swiftshader"
                 ]
             )
-            exp = int(time.time()) + 31536000
-            b.add_cookies([
-                {"name": "auth_token", "value": token_val, "domain": ".x.com", "path": "/", "secure": True, "expires": exp},
-                {"name": "auth_token", "value": token_val, "domain": ".twitter.com", "path": "/", "secure": True, "expires": exp}
-            ])
+            b.add_cookies(cookies_list)
             time.sleep(1)
             b.close()
+
+        state_path = os.path.join(user_data_dir, "state.json")
+        state_data = {}
+        if os.path.exists(state_path):
+            try:
+                with open(state_path, "r", encoding="utf-8") as sf:
+                    loaded = json.load(sf)
+                    if isinstance(loaded, dict):
+                        state_data = loaded
+            except Exception:
+                pass
+        state_data["cookies"] = cookies_list
+        with open(state_path, "w", encoding="utf-8") as sf:
+            json.dump(state_data, sf, indent=4)
+
         return True, ""
     except Exception as e:
         return False, str(e)
+
+def inject_auth_token_cookie(user_data_dir, token_val):
+    """Injects auth_token (or Cookie JSON) into Chromium persistent context storage."""
+    raw = token_val.strip() if token_val else ""
+    if not raw:
+        return False, "Token cannot be empty."
+    try:
+        cookies, _, _, _ = parse_cookies_input(raw)
+    except ValueError as ve:
+        return False, str(ve)
+    return inject_cookies_into_profile(user_data_dir, cookies)
+
+def resolve_and_inject_session_cookies(user_data_dir, raw_token_input="", raw_cookies_json=""):
+    """
+    Resolves either a Cookie-Editor/Playwright JSON export or a raw auth_token string,
+    injects the normalized cookies into Chromium persistent storage + state.json,
+    and returns (ok, err_msg, auth_token, ct0, injected_count).
+    """
+    json_text = (raw_cookies_json or "").strip()
+    token_text = (raw_token_input or "").strip()
+
+    if json_text:
+        if not (json_text.startswith("[") or json_text.startswith("{")):
+            return False, "Cookies JSON must start with '[' or '{'.", "", "", 0
+        cookies, extracted_auth, extracted_ct0, _ = parse_cookies_input(json_text)
+        if not extracted_auth and token_text and not (token_text.startswith("[") or token_text.startswith("{")):
+            extracted_auth = token_text
+            cookies.extend(_build_default_x_cookies("auth_token", extracted_auth))
+        ok, err = inject_cookies_into_profile(user_data_dir, cookies)
+        return ok, err, extracted_auth, extracted_ct0, len(cookies) if ok else 0
+
+    if token_text:
+        cookies, extracted_auth, extracted_ct0, _ = parse_cookies_input(token_text)
+        ok, err = inject_cookies_into_profile(user_data_dir, cookies)
+        return ok, err, extracted_auth, extracted_ct0, len(cookies) if ok else 0
+
+    return True, "", "", "", 0
 
 def verify_session(user_data_dir, expected_username=None, log_fn=print):
     """Verifies that the injected session is valid on X.com without login prompts."""

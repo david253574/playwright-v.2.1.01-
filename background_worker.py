@@ -356,6 +356,42 @@ def pin_current_tweet(page, profile_id, posted_tweet_id=None, published_post_url
         log_fn(f"[{profile_id}] Note during tweet pin: {e}")
     return False
 
+def _restore_profile_cookies(context, profile, user_data_dir):
+    """Restores state.json cookies plus auth_token/ct0 from the profile record into context."""
+    try:
+        if user_data_dir:
+            state_path = os.path.join(user_data_dir, "state.json")
+            if os.path.exists(state_path):
+                with open(state_path, "r", encoding="utf-8") as sf:
+                    s_data = json.load(sf)
+                    if isinstance(s_data, dict) and s_data.get("cookies"):
+                        from import_account import normalize_cookies_for_playwright
+                        norm_cookies, _, _ = normalize_cookies_for_playwright(s_data["cookies"])
+                        if norm_cookies:
+                            context.add_cookies(norm_cookies)
+    except Exception as state_err:
+        log(f"[{profile.get('id', 'unknown')}] state.json cookie restore note: {state_err}")
+
+    exp = int(time.time()) + 31536000
+    cookie_list = []
+    if profile.get("auth_token") and str(profile["auth_token"]).strip():
+        tok = str(profile["auth_token"]).strip()
+        cookie_list.extend([
+            {"name": "auth_token", "value": tok, "domain": ".x.com", "path": "/", "secure": True, "expires": exp},
+            {"name": "auth_token", "value": tok, "domain": ".twitter.com", "path": "/", "secure": True, "expires": exp},
+        ])
+    if profile.get("ct0") and str(profile["ct0"]).strip():
+        ct0_val = str(profile["ct0"]).strip()
+        cookie_list.extend([
+            {"name": "ct0", "value": ct0_val, "domain": ".x.com", "path": "/", "secure": True, "expires": exp},
+            {"name": "ct0", "value": ct0_val, "domain": ".twitter.com", "path": "/", "secure": True, "expires": exp},
+        ])
+    if cookie_list:
+        try:
+            context.add_cookies(cookie_list)
+        except Exception as c_err:
+            log(f"[{profile.get('id', 'unknown')}] Cookie injection warning: {c_err}")
+
 def process_profile(profile, user_tweet_text, uploaded_media_path=None, selected_group_url=None, comment_text=None, return_post_url=False, target_community_name=None, dismiss_quote_card=False, pin_to_profile=False, clean_links=False):
     user_data_dir = profile.get("user_data_dir")
     published_post_url = None
@@ -384,15 +420,7 @@ def process_profile(profile, user_tweet_text, uploaded_media_path=None, selected
             }
             context = safe_launch_persistent_context(p, **launch_kw)
             context.add_init_script("Object.defineProperty(navigator, 'webdriver', { get: () => undefined }); Object.defineProperty(navigator, 'gpu', { get: () => undefined }); Object.defineProperty(navigator, 'platform', { get: () => 'Win32' }); Object.defineProperty(navigator, 'deviceMemory', { get: () => 8 }); Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 8 });")
-            if profile.get("auth_token"):
-                exp = int(time.time()) + 31536000
-                try:
-                    context.add_cookies([
-                        {"name": "auth_token", "value": profile["auth_token"].strip(), "domain": ".x.com", "path": "/", "secure": True, "expires": exp},
-                        {"name": "auth_token", "value": profile["auth_token"].strip(), "domain": ".twitter.com", "path": "/", "secure": True, "expires": exp}
-                    ])
-                except Exception as c_err:
-                    log(f"[{profile['id']}] Cookie injection warning: {c_err}")
+            _restore_profile_cookies(context, profile, user_data_dir)
             page = context.new_page()
             try:
                 if os.path.exists('global_config.json'):
@@ -1573,14 +1601,7 @@ def engage_with_lead_post(profile, lead_url, action_type="repost_like", reply_te
             context = safe_launch_persistent_context(p, **launch_kw)
             context.add_init_script("Object.defineProperty(navigator, 'webdriver', { get: () => undefined }); Object.defineProperty(navigator, 'gpu', { get: () => undefined }); Object.defineProperty(navigator, 'platform', { get: () => 'Win32' }); Object.defineProperty(navigator, 'deviceMemory', { get: () => 8 }); Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 8 });")
             
-            if profile.get("auth_token"):
-                exp = int(time.time()) + 31536000
-                try:
-                    context.add_cookies([
-                        {"name": "auth_token", "value": profile["auth_token"].strip(), "domain": ".x.com", "path": "/", "secure": True, "expires": exp},
-                        {"name": "auth_token", "value": profile["auth_token"].strip(), "domain": ".twitter.com", "path": "/", "secure": True, "expires": exp}
-                    ])
-                except Exception: pass
+            _restore_profile_cookies(context, profile, user_data_dir)
                 
             page = context.new_page()
             try:
