@@ -230,11 +230,7 @@ def extract_auth_token_from_cookies(user_data_dir):
         pass
     return ""
 
-DEFAULT_PROMO_LINKS = [
-    "https://telegram.me/amyjoyride",
-    "https://t.me/amyjoyride",
-    "t.me/amyjoyride"
-]
+DEFAULT_PROMO_LINKS = []
 
 def format_promo_message(template, custom_link=None, clean=False):
     """
@@ -4133,7 +4129,6 @@ if page in ["Publish Dashboard", "Content Framework"]:
             ], help="Choose how the publishing run should be dispatched. Multi-Link Auto-Poster automatically reshuffles clean promotional links (e.g. bio/Telegram links) across participating accounts and scheduled waves.")
             
             selected_lead_account = None
-            selected_lead_account = None
             lead_interval_hours, lead_interval_minutes, lead_run_count, lead_media_freq = 2, 0, 7, 7
             boost_interval_hours, boost_interval_minutes, boost_run_count = 1, 0, 14
             first_booster_delay_mins = 30
@@ -4241,7 +4236,7 @@ if page in ["Publish Dashboard", "Content Framework"]:
             if exec_mode == "All Accounts Individual Promo (Lead Vault)":
                 st.info("In **All Accounts Individual Promo Mode**, every active account posts directly into its assigned communities using the Lead Account's Promo Vault (`promo_vault_drafts.json` and `promo_vault_media`).")
                 
-                my_promo_link = st.text_input("My Link to Distribute (Optional)", value="", placeholder="e.g. exclusive.uwusocial.workers.dev or https://yourlink.com", help="If specified, this link replaces or is embedded into every account's post. If empty, the link already in the Promo Vault is used.", key="ind_promo_link")
+                my_promo_link = st.text_input("My Link to Distribute (Optional)", value="", placeholder="e.g. https://yourlink.com", help="If specified, this link replaces or is embedded into every account's post. If empty, the link already in the Promo Vault is used.", key="ind_promo_link")
                 
                 # Check media files in promo_vault_media
                 num_vids = len([f for f in os.listdir("promo_vault_media") if f.lower().endswith(('.mp4', '.mov', '.webm', '.mkv'))]) if os.path.exists("promo_vault_media") else 0
@@ -4364,7 +4359,7 @@ if page in ["Publish Dashboard", "Content Framework"]:
                 my_promo_link = st.text_input(
                     "My Link to Distribute (Optional)",
                     value="",
-                    placeholder="e.g. exclusive.uwusocial.workers.dev or https://yourlink.com",
+                    placeholder="e.g. https://yourlink.com",
                     help="If specified, this link replaces or is embedded into every account's post. If left empty, the link already in the Promo Vault drafts is used with unique per-post tracking.",
                     key="rec_promo_link"
                 )
@@ -4941,6 +4936,7 @@ if page in ["Publish Dashboard", "Content Framework"]:
                                 and pool_selections.get(k)
                             ]
                             
+                            new_lead_boost_jobs = []
                             # 1. Queue Lead Account Jobs
                             for i in range(lead_run_count):
                                 lead_job_dt = scheduled_datetime + datetime.timedelta(hours=lead_interval_hours * i, minutes=lead_interval_minutes * i)
@@ -4982,7 +4978,7 @@ if page in ["Publish Dashboard", "Content Framework"]:
                                     "uploaded_images": uploaded_images_paths,
                                     "pool_cap": int(lead_pool_cap) if 'lead_pool_cap' in locals() else 7
                                 }
-                                queue_data.append(lead_job)
+                                new_lead_boost_jobs.append(lead_job)
 
                             # 2. Queue Booster Account Jobs
                             booster_start_dt = scheduled_datetime + datetime.timedelta(minutes=first_booster_delay_mins)
@@ -5012,12 +5008,27 @@ if page in ["Publish Dashboard", "Content Framework"]:
                                     "uploaded_images": {},
                                     "booster_captions": booster_captions
                                 }
-                                queue_data.append(boost_job)
-                                
-                            for j in queue_data:
-                                j.pop('dt', None)
-                            with open("scheduled_queue.json", "w") as f:
-                                json.dump(queue_data, f, indent=4)
+                                new_lead_boost_jobs.append(boost_job)
+
+                            import queue_syncer
+                            fresh_q = []
+                            with open("scheduled_queue.json", "a+") as fq:
+                                queue_syncer._flock_ex(fq)
+                                try:
+                                    fq.seek(0)
+                                    raw_q = fq.read().strip()
+                                    if raw_q:
+                                        fresh_q = json.loads(raw_q)
+                                    fresh_q.extend(new_lead_boost_jobs)
+                                    for j in fresh_q:
+                                        j.pop('dt', None)
+                                    fq.seek(0)
+                                    fq.truncate()
+                                    json.dump(fresh_q, fq, indent=4)
+                                    fq.flush()
+                                    os.fsync(fq.fileno())
+                                finally:
+                                    queue_syncer._flock_un(fq)
                                 
                             st.success(f"Queued {lead_run_count} Lead Posts (every {lead_interval_hours}h {lead_interval_minutes}m) and {boost_run_count} Booster Runs (every {boost_interval_hours}h {boost_interval_minutes}m) starting from {scheduled_datetime.strftime('%Y-%m-%d %H:%M:%S')}.")
                             st.info("Please make sure the background worker is running. (Run `./start_worker.sh` in your terminal)")
@@ -5071,19 +5082,23 @@ if page in ["Publish Dashboard", "Content Framework"]:
                         runs_with_images = set(random.sample(range(run_count), min(int(image_frequency), run_count)))
                         
                         # Prepare media file pool respecting user filter (Videos Only, Images Only, or All Media)
+                        media_filter_code = "all"
                         vault_media_pool = []
                         if os.path.exists(media_dir):
                             all_vault_files = [f for f in os.listdir(media_dir) if os.path.isfile(os.path.join(media_dir, f))]
                             if is_individual_promo and 'promo_media_filter' in locals():
                                 if "Videos Only" in promo_media_filter:
+                                    media_filter_code = "videos_only"
                                     vault_media_pool = [f for f in all_vault_files if f.lower().endswith(('.mp4', '.mov', '.webm', '.mkv'))]
                                 elif "Images Only" in promo_media_filter:
+                                    media_filter_code = "images_only"
                                     vault_media_pool = [f for f in all_vault_files if f.lower().endswith(('.jpg', '.jpeg', '.png', '.webp', '.gif'))]
                                 else:
+                                    media_filter_code = "all"
                                     vault_media_pool = [f for f in all_vault_files if f.lower().endswith(('.mp4', '.mov', '.webm', '.mkv', '.jpg', '.jpeg', '.png', '.webp', '.gif'))]
                             else:
                                 vault_media_pool = all_vault_files
-                        if not vault_media_pool and os.path.exists(media_dir):
+                        if not vault_media_pool and media_filter_code == "all" and os.path.exists(media_dir):
                             vault_media_pool = [f for f in os.listdir(media_dir) if os.path.isfile(os.path.join(media_dir, f))]
 
                         is_organic_vault_run = (exec_mode == "Recurring Vault Run (Auto-Poster)")
@@ -5094,6 +5109,7 @@ if page in ["Publish Dashboard", "Content Framework"]:
                             st.error("No accounts have assigned communities in the Pool. Please select at least one community for your accounts in the Account-Specific Content Router above.")
                             st.stop()
 
+                        new_scheduled_jobs = []
                         for i in range(run_count):
                             job_dt = scheduled_datetime + datetime.timedelta(hours=interval_hours * i, minutes=interval_minutes * i)
                             
@@ -5186,6 +5202,8 @@ if page in ["Publish Dashboard", "Content Framework"]:
                                 "ai_vault_run": is_organic_vault_run,
                                 "amy_only": is_amy_only_run,
                                 "pin_post": auto_pin_post if is_individual_promo else False,
+                                "has_media": (i in runs_with_images),
+                                "media_filter": media_filter_code,
                                 # Amy-only (Recurring Vault Run) must NEVER append tracking links
                                 "clean_links": False if is_amy_only_run else (True if is_multi_link_promo else False),
                                 "multi_links": multi_promo_links if is_multi_link_promo else [],
@@ -5195,7 +5213,7 @@ if page in ["Publish Dashboard", "Content Framework"]:
                                 "bulk_json_drafts": formatted_bulk_vault,
                                 "uploaded_images": uploaded_images_paths
                             }
-                            queue_data.append(new_job)
+                            new_scheduled_jobs.append(new_job)
                             
                         # If Individual Promo mode, queue follow-up re-quote and daily organic teaser jobs
                         if is_individual_promo and auto_requote:
@@ -5214,7 +5232,7 @@ if page in ["Publish Dashboard", "Content Framework"]:
                                 "bulk_json_drafts": [],
                                 "uploaded_images": {}
                             }
-                            queue_data.append(requote_job)
+                            new_scheduled_jobs.append(requote_job)
                             
                         if exec_mode == "All Accounts Individual Promo (Lead Vault)" and schedule_teasers:
                             teaser_drafts_pool = []
@@ -5269,18 +5287,34 @@ if page in ["Publish Dashboard", "Content Framework"]:
                                     "id": f"{base_job_id}_teaser_{t_idx}",
                                     "scheduled_datetime": t_dt.isoformat(),
                                     "job_type": "organic_teaser",
+                                    "has_media": bool(t_uploaded_images),
                                     "active_drafts": t_active_drafts,
                                     "active_comments": t_active_comments,
-                                    "pool_selections": pool_selections,
+                                    "pool_selections": {k: pool_selections.get(k, []) for k in t_active_drafts.keys()},
                                     "bulk_json_drafts": flat_teaser_strings,
                                     "uploaded_images": t_uploaded_images
                                 }
-                                queue_data.append(teaser_job)
+                                new_scheduled_jobs.append(teaser_job)
                                 
-                        for j in queue_data:
-                            j.pop('dt', None)
-                        with open("scheduled_queue.json", "w") as f:
-                            json.dump(queue_data, f, indent=4)
+                        import queue_syncer
+                        fresh_q = []
+                        with open("scheduled_queue.json", "a+") as fq:
+                            queue_syncer._flock_ex(fq)
+                            try:
+                                fq.seek(0)
+                                raw_q = fq.read().strip()
+                                if raw_q:
+                                    fresh_q = json.loads(raw_q)
+                                fresh_q.extend(new_scheduled_jobs)
+                                for j in fresh_q:
+                                    j.pop('dt', None)
+                                fq.seek(0)
+                                fq.truncate()
+                                json.dump(fresh_q, fq, indent=4)
+                                fq.flush()
+                                os.fsync(fq.fileno())
+                            finally:
+                                queue_syncer._flock_un(fq)
                             
                         if is_individual_promo:
                             req_text = "1 Re-Quote job, " if auto_requote else ""
@@ -5322,6 +5356,8 @@ if page in ["Publish Dashboard", "Content Framework"]:
                             new_job = {
                                 "id": job_id,
                                 "scheduled_datetime": scheduled_datetime.isoformat(),
+                                "job_type": "standard_post",
+                                "has_media": bool(uploaded_images_paths),
                                 "active_drafts": active_drafts,
                                 "active_comments": active_comments,
                                 "pool_selections": pool_selections,
@@ -5329,11 +5365,25 @@ if page in ["Publish Dashboard", "Content Framework"]:
                                 "uploaded_images": uploaded_images_paths
                             }
                             
-                            queue_data.append(new_job)
-                            for j in queue_data:
-                                j.pop('dt', None)
-                            with open("scheduled_queue.json", "w") as f:
-                                json.dump(queue_data, f, indent=4)
+                            import queue_syncer
+                            fresh_q = []
+                            with open("scheduled_queue.json", "a+") as fq:
+                                queue_syncer._flock_ex(fq)
+                                try:
+                                    fq.seek(0)
+                                    raw_q = fq.read().strip()
+                                    if raw_q:
+                                        fresh_q = json.loads(raw_q)
+                                    fresh_q.append(new_job)
+                                    for j in fresh_q:
+                                        j.pop('dt', None)
+                                    fq.seek(0)
+                                    fq.truncate()
+                                    json.dump(fresh_q, fq, indent=4)
+                                    fq.flush()
+                                    os.fsync(fq.fileno())
+                                finally:
+                                    queue_syncer._flock_un(fq)
                                 
                             st.success(f"Post sequence queued for {scheduled_datetime.strftime('%Y-%m-%d %H:%M:%S')}.")
                             st.info("Please make sure the background worker is running. (Run `./start_worker.sh` in your terminal)")
@@ -5367,7 +5417,11 @@ if page in ["Publish Dashboard", "Content Framework"]:
                                 to_post = random.sample(pool, min(2, len(pool)))
                                 profile_comms = communities_cache.get(p_id, {})
                                 
-                                initial_draft = active_drafts.get(p_id, "")
+                                if bulk_json_drafts:
+                                    chosen_b = random.choice(bulk_json_drafts)
+                                    initial_draft = chosen_b.get("message", "") if isinstance(chosen_b, dict) else str(chosen_b)
+                                else:
+                                    initial_draft = active_drafts.get(p_id, "")
                                 initial_comment = active_comments.get(p_id, "")
                                 comm_img = uploaded_images.get(p_id)
                                 
@@ -5445,7 +5499,46 @@ if page == "Manage Accounts":
     m4.metric("Disabled", disabled)
     
     st.divider()
-    
+
+    with st.expander(":material/cloud_sync: Remote Phone Relay (Vercel + Supabase)", expanded=False):
+        import relay_syncer
+        r_cfg = relay_syncer.load_relay_config()
+        st.caption("Automatically pull accounts created on your phone via your Vercel + Supabase relay into `profiles.json`.")
+        r_col1, r_col2 = st.columns([0.6, 0.4])
+        with r_col1:
+            r_url = st.text_input("Vercel Relay URL", value=r_cfg.get("relay_url", ""), placeholder="https://your-app.vercel.app", key="relay_cfg_url")
+        with r_col2:
+            r_token = st.text_input("Your User Token", value=r_cfg.get("user_token", ""), type="password", placeholder="e.g. user_alex_2026", key="relay_cfg_token")
+        r_col3, r_col4, r_col5 = st.columns([0.35, 0.35, 0.3])
+        with r_col3:
+            r_enabled = st.checkbox("Auto-Sync in Background Worker", value=bool(r_cfg.get("enabled", False)), key="relay_cfg_enabled")
+        with r_col4:
+            if st.button("Save Relay Settings", key="btn_save_relay_cfg", use_container_width=True):
+                relay_syncer.save_relay_config({
+                    "enabled": r_enabled,
+                    "relay_url": r_url.strip().rstrip("/"),
+                    "user_token": r_token.strip(),
+                    "poll_interval_seconds": int(r_cfg.get("poll_interval_seconds", 30)),
+                })
+                st.success("Relay settings saved to relay_config.json!")
+        with r_col5:
+            if st.button("Pull Now", key="btn_pull_relay_now", use_container_width=True):
+                relay_syncer.save_relay_config({
+                    "enabled": r_enabled,
+                    "relay_url": r_url.strip().rstrip("/"),
+                    "user_token": r_token.strip(),
+                    "poll_interval_seconds": int(r_cfg.get("poll_interval_seconds", 30)),
+                })
+                cnt, err = relay_syncer.sync_from_relay(force=True)
+                if err:
+                    st.error(f"Relay pull failed: {err}")
+                elif cnt > 0:
+                    st.success(f"Imported {cnt} new account(s)!")
+                    time.sleep(1)
+                    st.rerun()
+                else:
+                    st.info("No new accounts waiting in relay.")
+
     # Add Profile Dialog
     @st.dialog("Add New Profile")
     def add_profile_modal():
@@ -5587,7 +5680,7 @@ if page == "Manage Accounts":
         st.write("**:material/badge: Profile Presentation on X (Display Name, Bio & Website)**")
         x_col1, x_col2 = st.columns([0.45, 0.55])
         target_disp_name = x_col1.text_input("Display Name on X", value=prof.get("display_name", ""), key=f"x_disp_name_{prof_id}")
-        target_website = x_col1.text_input("Website Link on X", value=prof.get("website", "https://t.me/rosykatekissx"), key=f"x_web_{prof_id}")
+        target_website = x_col1.text_input("Website Link on X", value=prof.get("website", ""), placeholder="https://yourlink.com", key=f"x_web_{prof_id}")
         target_bio = x_col2.text_area("Bio on X", value=prof.get("bio", ""), key=f"x_bio_{prof_id}", height=128)
         
         if st.button(":material/publish: Push Name, Bio & Link to X Profile", key=f"btn_update_x_profile_{prof_id}", use_container_width=True):
@@ -6499,7 +6592,7 @@ if page == "Auto-Responder":
 
         universal_message = st.text_area(
             "Fallback Universal Reply Message", 
-            value=saved_cfg.get("universal_msg", "Hey❤️\nTryna send u something but this app won't let me \nthere's something i really wanna show u, but i can't post it here...\nsooo i put it on my free chat instead \ncome join me there and tell me what u think. Don’t keep mama waiting now😊\nhttps://dms.tg/amyphotosbb"), 
+            value=saved_cfg.get("universal_msg", "Hey❤️\nTryna send u something but this app won't let me \nthere's something i really wanna show u, but i can't post it here...\nsooo i put it on my free chat instead \ncome join me there and tell me what u think. Don’t keep mama waiting now😊\nhttps://yourlink.com"), 
             height=90,
             help="Sent if Ollama is disabled, offline, or returns empty. Links in this message are automatically formatted with the reshuffled link."
         )
@@ -6949,7 +7042,8 @@ if page == "Account Creator":
                 st.subheader(":material/alternate_email: Alias Blueprint Settings")
                 b_base_email = st.text_input(
                     "Primary Base Gmail Address",
-                    value=st.session_state.get("email_base_address", "davidosili93@gmail.com"),
+                    value=st.session_state.get("email_base_address", ""),
+                    placeholder="e.g. your_email@gmail.com",
                     help="Incoming verification emails will land in this inbox.",
                     disabled=is_running,
                     key=f"{key_prefix}base_email_input"
@@ -6982,7 +7076,7 @@ if page == "Account Creator":
                 if b_gmail_app_pwd.strip() and b_gmail_app_pwd.strip() != saved_vault_pwd:
                     multi_email_manager.update_master_password(clean_b_base, b_gmail_app_pwd.strip())
             else:
-                b_base_email = "davidosili93@gmail.com"
+                b_base_email = ""
                 strat_val = "dot"
                 b_gmail_app_pwd = ""
                 st.subheader(":material/settings_suggest: HeroSMS Settings")
@@ -7030,7 +7124,7 @@ if page == "Account Creator":
             b_incognito = st.checkbox("Strict Incognito / Private Browsing Mode", value=True, help="Enforces incognito / private window isolation across all browsers (Chrome, Firefox, Opera Mini).", disabled=is_running, key=f"{key_prefix}incognito_cb")
             b_vault = st.checkbox("Auto-pick Name & Bio from Female Vault", value=True, disabled=is_running, key=f"{key_prefix}vault_cb")
             b_attach_web = st.checkbox("Attach Promo Website Link", value=True, disabled=is_running, key=f"{key_prefix}attach_web_cb")
-            b_web_url = st.text_input("Website URL", value="https://t.me/rosykatekissx", disabled=is_running or not b_attach_web, help="Website for accounts. Amy profiles automatically reshuffle and rotate through Amy's 11 promo URLs. You can also paste multiple URLs (or pasted together).", key=f"{key_prefix}web_url_input")
+            b_web_url = st.text_input("Website URL", value="", placeholder="https://yourlink.com", disabled=is_running or not b_attach_web, help="Website for accounts. You can also paste multiple URLs.", key=f"{key_prefix}web_url_input")
             b_rotate_vpn = st.checkbox("Rotate VPN Location via Windscribe CLI between accounts (Optional)", value=False, disabled=is_running, key=f"{key_prefix}rotate_vpn_cb")
             
             st.info(f"**Display Pipeline**: Executes {b_engine_choice} via Patchright / Playwright on display :0 (Hardware GPU) in Incognito mode.")
@@ -7204,7 +7298,7 @@ if page == "Account Creator":
                 st.caption(":material/smart_toy: **Autonomous Monitoring Active:** Bot is polling HeroSMS every 2 seconds. As soon as HeroSMS receives the code, it will submit it automatically.")
             else:
                 st.warning(":material/mark_email_unread: **Interactive Verification Code Required!**")
-                st.markdown(f"Twitter / X has dispatched a 6-digit confirmation code to: **`{code_recipient}`** (arriving in primary inbox **`{b_status.get('base_email', 'davidosili93@gmail.com')}`**).")
+                st.markdown(f"Twitter / X has dispatched a 6-digit confirmation code to: **`{code_recipient}`** (arriving in primary inbox **`{b_status.get('base_email', 'your configured inbox')}`**).")
             st.markdown("**Enter the code below (or wait for automatic capture) to finalize this account:**")
             
             c_code1, c_code2, c_code3 = st.columns([0.5, 0.3, 0.2])
@@ -7349,7 +7443,8 @@ if page == "Account Creator":
 
             target_discord_pwd = st.text_input(
                 "Password",
-                value="07058478793David=.",
+                value=dbp.get("password", ""),
+                placeholder="Leave blank to auto-generate",
                 type="password",
                 key=f"discord_creator_pwd_input_{st.session_state.discord_ui_version}"
             )
@@ -7391,7 +7486,8 @@ if page == "Account Creator":
             )
             promo_durl = st.text_input(
                 "Website URL",
-                value=dbp.get("website", "https://t.me/rosykatekissx"),
+                value=dbp.get("website", ""),
+                placeholder="https://yourlink.com",
                 disabled=not attach_dweb,
                 help="Website link attached to profile.",
                 key="discord_creator_website_url_input"
@@ -7677,7 +7773,7 @@ if page == "Account Creator":
                 default_single_bio = st.session_state.get("single_vault_bio", parsed_p.get("bio", ""))
                 
                 single_disp_name = sc_col1.text_input("Target Display Name on X", value=default_single_name, placeholder="e.g. Chloe", key="single_disp_name_input")
-                single_website = sc_col1.text_input("Target Website Link on X", value="https://t.me/rosykatekissx", key="single_web_input")
+                single_website = sc_col1.text_input("Target Website Link on X", value="", placeholder="https://yourlink.com", key="single_web_input")
                 
                 if sc_col1.button(":material/shuffle: Pick Random from Female Vault", key="btn_pick_single_vault"):
                     import female_profile_vault
@@ -7817,7 +7913,8 @@ if page == "Account Creator":
                     )
                     batch_website = st.text_input(
                         "Target Website Link on X",
-                        value="https://t.me/rosykatekissx",
+                        value="",
+                        placeholder="https://yourlink.com",
                         key="batch_website_input",
                         help="Link to populate in the X profile website field"
                     )
@@ -8001,7 +8098,7 @@ if page == "Account Creator":
             b_year = c_b3.text_input("Birth Year (18+)", value=bp.get("birth_year", "1999"), disabled=True, key="hero_birth_year_input")
 
             target_auto_bio = st.text_area("Profile Bio", value=bp.get("bio", "soft spoken 18yo college girl ♡ your favorite distraction ↓"), height=75, help="Bio that will be populated on Twitter during onboarding or via profile settings.", key="hero_bio_input")
-            target_auto_website = st.text_input("Website URL", value=bp.get("website", "https://t.me/rosykatekissx"), help="Website link attached to profile. Automatically pulls from Amy link vault if Amy profile is active.", key="hero_website_url_input")
+            target_auto_website = st.text_input("Website URL", value=bp.get("website", ""), placeholder="https://yourlink.com", help="Website link attached to profile.", key="hero_website_url_input")
 
         with col_cfg2:
             st.subheader(":material/settings_suggest: Phone Number Source")
@@ -8292,7 +8389,7 @@ if page == "Account Creator":
 
     elif _ac_active_tab == _ac_tabs[3]:
         st.subheader(":material/mark_email_unread: Direct Email Account Creator (Manual Code Entry)")
-        st.write("Provision Twitter / X accounts by simply inputting your email address. The automation initializes registration on display `:0`, and when the verification code is dispatched, it waits for you to type it in below (or directly into the browser) before completing the account setup with password **`07058478793David=.`**.")
+        st.write("Provision Twitter / X accounts by simply inputting your email address. The automation initializes registration on display `:0`, and when the verification code is dispatched, it waits for you to type it in below (or directly into the browser) before completing the account setup.")
 
         if "direct_creator_blueprint" not in st.session_state:
             st.session_state.direct_creator_blueprint = account_creator.generate_random_profile()
@@ -8315,9 +8412,10 @@ if page == "Account Creator":
 
             target_direct_pwd = st.text_input(
                 "Account Password",
-                value="07058478793David=.",
+                value=dbp.get("password", ""),
+                placeholder="Leave blank to auto-generate",
                 type="password",
-                help="Preconfigured password for account registration: 07058478793David=.",
+                help="Password for account registration (auto-generated if left blank).",
                 key="direct_email_pwd_input_field"
             )
 
@@ -8345,7 +8443,7 @@ if page == "Account Creator":
             st.subheader(":material/tune: Customization & Stealth Engine")
             use_d_vault = st.checkbox("Auto-pick Name & Bio from Female Vault", value=True, help="Picks from 35 curated female names and aesthetic bios.", key="direct_creator_vault_cb")
             attach_d_web = st.checkbox("Attach Website Link", value=True, help="Adds promotional link to profile website field.", key="direct_creator_attach_web_cb")
-            promo_d_url = st.text_input("Website URL", value=dbp.get("website", "https://t.me/rosykatekissx"), disabled=not attach_d_web, help="Website link attached to profile.", key="direct_creator_website_url_field")
+            promo_d_url = st.text_input("Website URL", value=dbp.get("website", ""), placeholder="https://yourlink.com", disabled=not attach_d_web, help="Website link attached to profile.", key="direct_creator_website_url_field")
             use_d_hero_fallback = st.checkbox("Auto-rent HeroSMS number if Twitter requests phone verification", value=False, help="If Twitter requires phone verification on web, automatically rent a fresh US number from HeroSMS.", key="direct_creator_hero_fallback_cb")
 
             direct_engine_choice = st.selectbox(
@@ -8417,7 +8515,7 @@ if page == "Account Creator":
                     strategy="direct",
                     custom_name=target_direct_name,
                     custom_username=target_direct_user,
-                    custom_password=target_direct_pwd.strip() or "07058478793David=.",
+                    custom_password=target_direct_pwd.strip() or None,
                     custom_bio=target_direct_bio,
                     custom_website=promo_d_url if attach_d_web else "",
                     auto_vault=use_d_vault,
@@ -8483,7 +8581,7 @@ if page == "Account Creator":
                 r1.metric("Profile ID", d_sess.result_profile.get("id"))
                 r2.metric("Handle", f"@{d_sess.result_profile.get('username')}")
                 r3.metric("Email", d_sess.result_profile.get("email"))
-                r4.metric("Password", d_sess.result_profile.get("password", "07058478793David=."))
+                r4.metric("Password", d_sess.result_profile.get("password", ""))
 
                 if st.button(":material/add_circle: Register Another Account", key="btn_direct_reset_sess"):
                     st.session_state.direct_email_reg_session = None
@@ -8527,7 +8625,8 @@ if page == "Account Creator":
                 st.subheader(":material/badge: Alias & Blueprint Settings")
                 base_email = st.text_input(
                     "Primary Base Gmail Address",
-                    value=st.session_state.get("email_base_address", "davidosili93@gmail.com"),
+                    value=st.session_state.get("email_base_address", ""),
+                    placeholder="e.g. your_email@gmail.com",
                     help="All verification emails sent to aliases will land in this inbox.",
                     key="input_base_email"
                 )
@@ -8552,7 +8651,7 @@ if page == "Account Creator":
                 )
                 
                 if strat_key == "custom":
-                    custom_alias_val = st.text_input("Custom Email Alias", value=f"davido.sili93+{target_e_id.replace(' ', '_')}@gmail.com")
+                    custom_alias_val = st.text_input("Custom Email Alias", value=f"user+{target_e_id.replace(' ', '_')}@gmail.com")
                     active_alias = custom_alias_val.strip()
                 else:
                     active_alias = email_alias_manager.get_or_create_alias_for_account(
@@ -8582,7 +8681,7 @@ if page == "Account Creator":
                 st.subheader(":material/tune: Profile Customization & Stealth Stack")
                 use_f_vault = st.checkbox("Auto-pick Name & Bio from Female Vault", value=True, help="Picks from 35 curated female names and aesthetic bios.", key="email_creator_vault_cb")
                 attach_web = st.checkbox("Attach Website Link", value=True, help="Adds promotional link to profile website field.", key="email_creator_attach_web_cb")
-                promo_url = st.text_input("Website URL", value=ebp.get("website", "https://t.me/rosykatekissx"), disabled=not attach_web, help="Website link attached to profile. Automatically pulls from Amy link vault if Amy profile is active.", key="email_creator_website_url_input")
+                promo_url = st.text_input("Website URL", value=ebp.get("website", ""), placeholder="https://yourlink.com", disabled=not attach_web, help="Website link attached to profile.", key="email_creator_website_url_input")
                 use_hero_fallback = st.checkbox("Auto-rent HeroSMS number if Twitter requests phone verification", value=False, help="If Twitter requires a phone number on web, the bot will automatically rent a fresh US number from HeroSMS and verify.", key="email_creator_hero_fallback_cb")
                 
                 single_email_engine = st.selectbox(
@@ -8785,7 +8884,7 @@ if page == "Account Creator":
             with c_vm1:
                 st.markdown("**Add / Update Master Mailbox:**")
                 with st.form(key="form_add_master_vault"):
-                    v_email_inp = st.text_input("Master Email Address", placeholder="e.g. davidosili93@gmail.com", key="vault_email_add")
+                    v_email_inp = st.text_input("Master Email Address", placeholder="e.g. your_email@gmail.com", key="vault_email_add")
                     v_pass_inp = st.text_input("IMAP App Password (16-char for Gmail)", type="password", placeholder="e.g. abcd efgh ijkl mnop", key="vault_pass_add")
                     c_vh1, c_vh2 = st.columns(2)
                     v_host_inp = c_vh1.text_input("IMAP Server", value="imap.gmail.com", key="vault_host_add")
@@ -8808,7 +8907,7 @@ if page == "Account Creator":
             with c_vm2:
                 st.markdown("**Bulk Import Master Mailboxes:**")
                 st.caption("Paste lines of `master@gmail.com:app_password` to save multiple masters at once:")
-                bulk_masters_paste = st.text_area("Bulk Paste", placeholder="davidosili93@gmail.com:app_pass_1\nnovaxanome@gmail.com:app_pass_2", height=120, key="vault_bulk_paste")
+                bulk_masters_paste = st.text_area("Bulk Paste", placeholder="master1@gmail.com:app_pass_1\nmaster2@gmail.com:app_pass_2", height=120, key="vault_bulk_paste")
                 if st.button(":material/playlist_add: Bulk Save Masters to Vault", key="btn_bulk_save_vault"):
                     added = 0
                     alias_lines = []
@@ -8894,7 +8993,7 @@ if page == "Account Creator":
             raw_text_paste = st.text_area(
                 "Or Paste Aliases Directly (One per line)",
                 height=150,
-                placeholder="d.avidosili93@gmail.com\ndav.idosili93@gmail.com\nno.vaxanome@gmail.com\nnov.axanome@gmail.com",
+                placeholder="y.our_email@gmail.com\nyo.ur_email@gmail.com\nma.ster2@gmail.com\nmas.ter2@gmail.com",
                 key="tab_multimaster_paste_area"
             )
 
@@ -8946,9 +9045,9 @@ if page == "Account Creator":
             st.markdown("#### How Aliases Are Matched")
             st.info("""
 * **Pure Gmail Dot Trick:**
-  `d.av.ido.il93@gmail.com` $\\rightarrow$ stripped dots automatically pair with `davidosili93@gmail.com` in your vault.
+  `y.our.email@gmail.com` $\\rightarrow$ stripped dots automatically pair with `youremail@gmail.com` in your vault.
 * **Plus Addressing:**
-  `novaxanome+acc1@gmail.com` $\\rightarrow$ automatically pairs with `novaxanome@gmail.com`.
+  `master2+acc1@gmail.com` $\\rightarrow$ automatically pairs with `master2@gmail.com`.
 * **Custom Catch-All Domains:**
   `sarah@mybrand.com` $\\rightarrow$ pairs with whichever master has `mybrand.com` linked in your vault.
 * **100% Clean:** No passwords or syntax headers are ever needed in your `.txt` file!

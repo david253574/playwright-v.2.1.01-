@@ -11,10 +11,7 @@ OLLAMA_BASE_URL = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip
 if not OLLAMA_BASE_URL.startswith("http"):
     OLLAMA_BASE_URL = f"http://{OLLAMA_BASE_URL}"
 
-DEFAULT_PROMO_LINKS = [
-    "https://t.me/rosykatekissx",
-    "t.me/rosykatekissx"
-]
+DEFAULT_PROMO_LINKS = []
 
 DEFAULT_SYSTEM_PROMPT = """You are a playful, flirty female creator chatting in Twitter/X DMs.
 Core Mission: Match the vibe of whatever message the sender sent, acknowledge it casually, and persuade them to move the conversation to Telegram ({link}) because you aren't active on Twitter/X.

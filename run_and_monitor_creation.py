@@ -45,7 +45,7 @@ def main():
     # 2. Initialize Registration Session
     session = EmailRegistrationSession(
         account_id=target_account,
-        base_email="davidosili93@gmail.com",
+        base_email=os.getenv("BASE_EMAIL", ""),
         strategy="dot",
         auto_vault=True,
         use_herosms_fallback=True,

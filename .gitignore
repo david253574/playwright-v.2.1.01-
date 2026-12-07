@@ -106,3 +106,11 @@ fix_*.py
 generate_*.py
 community_assignments.json
 discovery_jobs.json
+
+# Telegram Sessions & Windows Shortcuts
+*.session
+*.session-journal
+*.lnk
+
+# Separate Vercel Relay Repo
+vercel_relay/

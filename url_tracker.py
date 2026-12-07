@@ -37,9 +37,9 @@ def build_tracked_url(base_url, campaign=None):
     if not config["enabled"]:
         return base_url
         
-    # Automatically intercept and upgrade any old getmysocial links to Cloudflare worker
-    if "getmysocial.com" in base_url.lower():
-        base_url = "https://exclusive.uwusocial.workers.dev"
+    worker_url = os.getenv("TRACKER_WORKER_URL", "").strip()
+    if worker_url and "getmysocial.com" in base_url.lower():
+        base_url = worker_url
         
     parsed = urlparse(base_url)
     if parsed.scheme != "https" and parsed.scheme != "http":

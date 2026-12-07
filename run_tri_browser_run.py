@@ -38,7 +38,7 @@ def log(msg):
     ts = time.strftime("%H:%M:%S")
     print(f"[{ts}] {msg}", flush=True)
 
-def run_tri_browser_sequence(method="email_alias", base_email="davidosili93@gmail.com", strategy="dot", cooldown_secs=15, wave_interval_mins=60, incognito=True, cycles=1):
+def run_tri_browser_sequence(method="email_alias", base_email="", strategy="dot", cooldown_secs=15, wave_interval_mins=60, incognito=True, cycles=1):
     total_accounts = cycles * len(TRI_BROWSER_SEQUENCE)
     log("=" * 65)
     log(f"🚀 LAUNCHING MULTI-BROWSER ACCOUNT CREATION RUN (ALL INCOGNITO)")
@@ -155,7 +155,7 @@ def run_tri_browser_sequence(method="email_alias", base_email="davidosili93@gmai
 def main():
     parser = argparse.ArgumentParser(description="Multi-Browser Account Creator (Chrome, Firefox, Camoufox, Brave, Edge, Opera Mini in Incognito)")
     parser.add_argument("--method", choices=["email_alias", "herosms"], default="email_alias", help="Account provisioning method")
-    parser.add_argument("--base_email", default="davidosili93@gmail.com", help="Base Gmail address for alias routing")
+    parser.add_argument("--base_email", default="", help="Base Gmail address for alias routing")
     parser.add_argument("--strategy", choices=["dot", "plus"], default="dot", help="Email alias strategy")
     parser.add_argument("--cooldown", type=int, default=15, help="Brief buffer seconds between browsers inside a wave")
     parser.add_argument("--wave-interval", type=int, default=60, help="Cooldown minutes between full browser waves")

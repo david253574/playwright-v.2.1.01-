@@ -23,9 +23,9 @@ import subprocess
 import re
 from typing import Optional, Dict, Any, List
 
-DEFAULT_ORACLE_HOST = "138.2.177.229"
-DEFAULT_ORACLE_USER = "ubuntu"
-DEFAULT_ORACLE_DIR = "/home/ubuntu/playwright_clean"
+DEFAULT_ORACLE_HOST = os.getenv("ORACLE_HOST", "")
+DEFAULT_ORACLE_USER = os.getenv("ORACLE_USER", "ubuntu")
+DEFAULT_ORACLE_DIR = os.getenv("ORACLE_DIR", "/home/ubuntu/playwright_clean")
 DEFAULT_SSH_KEY = os.path.expanduser("~/.ssh/oracle_key.key")
 
 SSH_CONTROL_PATH = "/tmp/ssh_mux_%h_%p_%r"

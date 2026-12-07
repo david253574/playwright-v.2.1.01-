@@ -161,6 +161,12 @@ def sync_accounts_to_queued_jobs(queue_file="scheduled_queue.json", profiles_fil
                         if "active_drafts" in job:
                             is_clean = bool(job.get("clean_links", False))
                             multi_links = job.get("multi_links", [])
+                            is_single_manual = (
+                                j_type in ("", "standard_post")
+                                and not job.get("ai_vault_run")
+                                and "_vault_" not in str(job.get("id", "")).lower()
+                                and not is_promo
+                            )
 
                             # Update bulk_json_drafts if it's a promo job
                             if is_promo and vault_payloads:
@@ -170,8 +176,8 @@ def sync_accounts_to_queued_jobs(queue_file="scheduled_queue.json", profiles_fil
                                     job["bulk_json_drafts"] = [community_variator.format_promo_message(x.get("message", ""), clean=is_clean) for x in vault_payloads if isinstance(x, dict) and x.get("message")]
                                 modified = True
 
-                            # Check for new accounts
-                            for aid in active_ids:
+                            # Check for new accounts (skip auto-injecting unrequested accounts into manual Single Run jobs)
+                            for aid in ([] if is_single_manual else active_ids):
                                 if job.get("amy_only"):
                                     import female_profile_vault
                                     aid_prof = next((p for p in active_profs if p.get("id") == aid), None)
@@ -222,16 +228,26 @@ def sync_accounts_to_queued_jobs(queue_file="scheduled_queue.json", profiles_fil
 
                                     job.setdefault("active_comments", {})[aid] = choice.get("comments", "").strip() or "---".join("".join(random.choices(string.ascii_lowercase, k=5)) for _ in range(14))
 
-                                    # Sync media if job has uploaded_images
-                                    if "uploaded_images" in job and isinstance(job["uploaded_images"], dict) and len(job["uploaded_images"]) > 0:
+                                    # Sync media if job has uploaded_images (or has_media=True)
+                                    if "uploaded_images" in job and isinstance(job["uploaded_images"], dict) and (len(job["uploaded_images"]) > 0 or job.get("has_media") is True):
                                         if os.path.exists(media_dir):
                                             all_media = [f for f in os.listdir(media_dir) if os.path.isfile(os.path.join(media_dir, f))]
-                                            # Prefer videos if other accounts use videos
-                                            has_vids = any(str(p).lower().endswith(('.mp4', '.mov', '.webm', '.mkv')) for p in job["uploaded_images"].values())
-                                            if has_vids:
-                                                v_files = [f for f in all_media if f.lower().endswith(('.mp4', '.mov', '.webm', '.mkv'))]
+                                            m_filter = job.get("media_filter")
+                                            vid_exts = ('.mp4', '.mov', '.webm', '.mkv')
+                                            img_exts = ('.jpg', '.jpeg', '.png', '.webp', '.gif')
+                                            if m_filter == "videos_only":
+                                                v_files = [f for f in all_media if f.lower().endswith(vid_exts)]
+                                            elif m_filter == "images_only":
+                                                v_files = [f for f in all_media if f.lower().endswith(img_exts)]
+                                            elif m_filter == "all":
+                                                v_files = [f for f in all_media if f.lower().endswith(vid_exts + img_exts)]
                                             else:
-                                                v_files = all_media
+                                                # Prefer videos if other accounts use videos
+                                                has_vids = any(str(p).lower().endswith(vid_exts) for p in job["uploaded_images"].values())
+                                                if has_vids:
+                                                    v_files = [f for f in all_media if f.lower().endswith(vid_exts)]
+                                                else:
+                                                    v_files = all_media
                                             if v_files:
                                                 chosen_media = random.choice(v_files)
                                                 base_id = job.get("id", "job").split("_")[0]

@@ -5,7 +5,7 @@ import subprocess
 from typing import Optional, Tuple
 from playwright.sync_api import sync_playwright
 
-DISCORD_CHANNEL_URL = "https://discord.com/channels/1500506251103043796/1569084494093361322"
+DISCORD_CHANNEL_URL = os.getenv("DISCORD_CHANNEL_URL", "")
 DEFAULT_DISCORD_USER_DATA = "./user_data/discord_session"
 
 class DiscordMailboxClient:

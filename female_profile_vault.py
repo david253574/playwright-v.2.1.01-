@@ -4,12 +4,10 @@ import random
 
 NAMES_VAULT_FILE = "female_names_vault.json"
 BIOS_VAULT_FILE = "female_bios_vault.json"
-DEFAULT_WEBSITE = "https://t.me/rosykatekissx"
-AMY_PHOTOS_DIR = "/home/david/Desktop/amyphotos"
+DEFAULT_WEBSITE = os.getenv("DEFAULT_WEBSITE", "")
+AMY_PHOTOS_DIR = os.getenv("AMY_PHOTOS_DIR", "./image_vault")
 
-AMY_PROMO_LINKS = [
-    "https://t.me/rosykatekissx"
-]
+AMY_PROMO_LINKS = []
 
 def parse_urls(text):
     """

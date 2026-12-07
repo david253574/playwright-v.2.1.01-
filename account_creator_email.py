@@ -398,9 +398,9 @@ class EmailRegistrationSession:
     the exact stealth patches from Multi-Account Batch Onboarding.
     If Twitter requests a phone number, automatically rents a US line from HeroSMS.
     """
-    def __init__(self, account_id=None, base_email="davidosili93@gmail.com", strategy="dot",
+    def __init__(self, account_id=None, base_email="", strategy="dot",
                  custom_name=None, custom_username=None, custom_password=None,
-                 custom_bio=None, custom_website="https://t.me/rosykatekissx",
+                 custom_bio=None, custom_website="",
                  custom_avatar=None, browser_engine="chrome", incognito=True,
                  auto_vault=True, use_herosms_fallback=False, use_cdp=True, log_fn=print, **kwargs):
         self.account_id = account_id or get_next_account_id()
@@ -459,7 +459,7 @@ class EmailRegistrationSession:
             suffix = "".join(random.choices(string.digits, k=3))
             self.creds["username"] = f"{f}_{l}{suffix}"
         
-        DEFAULT_PWD = "07058478793David=."
+        DEFAULT_PWD = os.getenv("DEFAULT_ACCOUNT_PASSWORD", self.creds.get("password", "ChangeMe_Pass!8"))
         if custom_password:
             self.creds["password"] = custom_password.strip()
         elif self.strategy in ("direct", "discord", "unify", "unify_x"):
@@ -480,7 +480,7 @@ class EmailRegistrationSession:
                     target_web = parsed_w[0]
                 
                 if female_profile_vault.is_amy_profile(self.creds):
-                    if not target_web or target_web == "https://t.me/rosykatekissx":
+                    if not target_web:
                         target_web = female_profile_vault.get_random_amy_website()
         except Exception:
             pass
@@ -2206,7 +2206,7 @@ class EmailRegistrationSession:
 def run_cli_interactive():
     """Runs interactive email alias registration from CLI."""
     print("=== X / Twitter Email Alias Provisioner ===")
-    base_email = input("Enter base Gmail [default: davido.sili93@gmail.com]: ").strip() or "davido.sili93@gmail.com"
+    base_email = input("Enter base Gmail [default: your_email@gmail.com]: ").strip() or "your_email@gmail.com"
     strategy = input("Choose alias strategy (plus/dot) [default: plus]: ").strip().lower() or "plus"
     
     session = EmailRegistrationSession(base_email=base_email, strategy=strategy)

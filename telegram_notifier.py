@@ -75,11 +75,11 @@ def send_challenge_alert(challenge_type: str, account_name: str, screenshot_path
     including a clickable noVNC link and screen capture.
     """
     cfg = get_telegram_config()
-    novnc_url = cfg.get("novnc_url", "").strip() or "http://100.80.233.86:6080/vnc.html?autoconnect=true"
-    
+    novnc_url = cfg.get("novnc_url", "").strip()
     novnc_section = (
-        f"\n\n👉 <b>Open Live Screen (Phone / Tailscale):</b>\n<a href='http://100.80.233.86:6080/vnc.html?autoconnect=true'>http://100.80.233.86:6080 (noVNC)</a>\n"
-        f"👉 <b>Open Live Screen (Public Web):</b>\n<a href='http://138.2.177.229:6080/vnc.html?autoconnect=true'>http://138.2.177.229:6080 (noVNC)</a>"
+        f"\n\n👉 <b>Open Live Screen:</b>\n<a href='{novnc_url}'>{novnc_url} (noVNC)</a>"
+        if novnc_url
+        else ""
     )
         
     caption = (

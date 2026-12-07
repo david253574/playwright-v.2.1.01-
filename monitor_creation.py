@@ -20,7 +20,7 @@ if os.path.exists("/tmp/account_creation.log"):
 log_event("Starting automated account creation and monitoring session for 'account 3'...")
 session = EmailRegistrationSession(
     account_id="account 3",
-    base_email="davidosili93@gmail.com",
+    base_email=os.getenv("BASE_EMAIL", ""),
     strategy="dot",
     auto_vault=True,
     use_herosms_fallback=True,

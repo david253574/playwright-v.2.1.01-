@@ -1760,6 +1760,13 @@ def run_worker():
                 threads_scheduler.check_and_execute_due_threads(log_func=log)
             except Exception as th_err:
                 log(f"[Threads Background Error]: {th_err}")
+
+            # Check for newly created accounts pushed from phone via Vercel + Supabase relay
+            try:
+                import relay_syncer
+                relay_syncer.sync_from_relay(log_fn=log)
+            except Exception as rs_err:
+                log(f"[RelaySync Error]: {rs_err}")
             
             queue = []
             if os.path.exists("scheduled_queue.json"):
@@ -2296,7 +2303,11 @@ def run_worker():
                                     targets = eligible[:2] if len(eligible) >= 2 else eligible
                                     chosen_captions = random.sample(quote_captions, min(len(quote_captions), len(targets))) if quote_captions else []
                                     for t_idx, (c_name, c_url) in enumerate(targets):
-                                        caption = chosen_captions[t_idx % len(chosen_captions)] if chosen_captions else "Check my pinned post!"
+                                        raw_caption = chosen_captions[t_idx % len(chosen_captions)] if chosen_captions else "Check my pinned post!"
+                                        if isinstance(raw_caption, dict):
+                                            caption = raw_caption.get("caption") or raw_caption.get("message", "")
+                                        else:
+                                            caption = str(raw_caption)
                                         clean_p_url = pinned_url.split("?")[0].strip()
                                         if "{link}" in caption:
                                             quote_text = caption.replace("{link}", clean_p_url)
@@ -2408,9 +2419,12 @@ def run_worker():
                                             initial_draft = re.sub(r'https?://\S+', '', initial_draft).strip()
                                     else:
                                         # Use the caption specified for this post/account (or bulk JSON list)
-                                        initial_draft = active_drafts.get(p_id, "")
-                                        if not initial_draft and bulk_json_drafts:
+                                        if job.get("job_type") in (None, "", "standard_post") and bulk_json_drafts:
                                             initial_draft = random.choice(bulk_json_drafts)
+                                        else:
+                                            initial_draft = active_drafts.get(p_id, "")
+                                            if not initial_draft and bulk_json_drafts:
+                                                initial_draft = random.choice(bulk_json_drafts)
                                         if isinstance(initial_draft, dict):
                                             initial_draft = initial_draft.get("message", "")
                                         if job.get("job_type") == "organic_teaser" and initial_draft:
@@ -2421,10 +2435,29 @@ def run_worker():
                                         import string
                                         initial_comment = "---".join("".join(random.choices(string.ascii_lowercase, k=5)) for _ in range(14))
                                     img_path = uploaded_images.get(p_id)
-                                    if not img_path:
-                                        for md in ["promo_vault_media", "image_vault"]:
+                                    allow_vault_media_fallback = (
+                                        job.get("has_media") is True
+                                        or (job.get("has_media") is None and len(uploaded_images) > 0)
+                                    )
+                                    if not img_path and allow_vault_media_fallback:
+                                        j_type = job.get("job_type", "")
+                                        j_id_low = str(job.get("id", "")).lower()
+                                        if "promo" in j_type or "promo" in j_id_low or "teaser" in j_type or "teaser" in j_id_low:
+                                            media_dirs = ["promo_vault_media"]
+                                        elif is_ai_vault_run:
+                                            media_dirs = ["image_vault"]
+                                        else:
+                                            media_dirs = ["image_vault", "promo_vault_media"]
+                                        m_filter = job.get("media_filter")
+                                        vid_exts = (".mp4", ".mov", ".webm", ".mkv")
+                                        img_exts = (".jpg", ".jpeg", ".png", ".webp", ".gif")
+                                        allowed_exts = vid_exts if m_filter == "videos_only" else (img_exts if m_filter == "images_only" else vid_exts + img_exts)
+                                        for md in media_dirs:
                                             if os.path.exists(md):
-                                                m_files = [os.path.join(md, f) for f in os.listdir(md) if os.path.isfile(os.path.join(md, f))]
+                                                m_files = [
+                                                    os.path.join(md, f) for f in os.listdir(md)
+                                                    if os.path.isfile(os.path.join(md, f)) and f.lower().endswith(allowed_exts)
+                                                ]
                                                 if m_files:
                                                     img_path = random.choice(m_files)
                                                     break
@@ -2441,7 +2474,7 @@ def run_worker():
                                         
                                         # Select fresh unique copy, unique media, and unique comments for every community post
                                         current_text = community_variator.get_unique_community_draft(p_id, i, initial_draft, job=job, used_drafts=used_drafts_for_profile)
-                                        current_media = community_variator.get_unique_community_media(p_id, i, img_path, used_media=used_media_for_profile)
+                                        current_media = community_variator.get_unique_community_media(p_id, i, img_path, used_media=used_media_for_profile, job=job)
                                         current_comment = community_variator.get_unique_community_comment(i, initial_comment)
                                         
                                         log(f"Posting to '{comm_name}' (Community #{i+1} - Unique Content Ensured)...")

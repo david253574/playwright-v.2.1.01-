@@ -85,7 +85,7 @@ def _collect_blocked_aliases(aliases_dict, exclude_aliases=None):
 
 def get_or_create_alias_for_account(
     account_id,
-    base_email="davidosili93@gmail.com",
+    base_email="",
     strategy="dot",
     exclude_aliases=None,
     force_new=False
@@ -174,7 +174,7 @@ def get_or_create_alias_for_account(
 
 def rotate_alias_for_account(
     account_id,
-    base_email="davidosili93@gmail.com",
+    base_email="",
     strategy="dot",
     failed_alias=None,
     exclude_aliases=None

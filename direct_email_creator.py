@@ -3,7 +3,7 @@
 Direct Email X/Twitter Account Creator with Manual Code Entry
 -------------------------------------------------------------
 Allows direct entry of an email address for Twitter / X account creation.
-Uses the preconfigured password '07058478793David=.' and pauses at the
+Uses the configured password (or a random one if unset) and pauses at the
 verification code step so you can enter the code from your inbox before
 completing profile registration.
 
@@ -21,7 +21,7 @@ import argparse
 from account_creator_email import EmailRegistrationSession
 import account_creator
 
-DEFAULT_PASSWORD = "07058478793David=."
+DEFAULT_PASSWORD = os.getenv("DEFAULT_ACCOUNT_PASSWORD", "")
 
 def main():
     parser = argparse.ArgumentParser(description="Direct Email X/Twitter Account Creator with Manual Code Entry")
@@ -31,7 +31,7 @@ def main():
     parser.add_argument("--account-id", "-a", type=str, default=None, help="Profile ID (e.g. account 102)")
     parser.add_argument("--name", "-n", type=str, default=None, help="Display Name (defaults to Female Vault)")
     parser.add_argument("--username", "-u", type=str, default=None, help="Desired Handle / Username")
-    parser.add_argument("--website", "-w", type=str, default="https://t.me/rosykatekissx", help="Website link")
+    parser.add_argument("--website", "-w", type=str, default="", help="Website link")
     parser.add_argument("--no-incognito", action="store_true", help="Disable incognito mode")
     args = parser.parse_args()
 

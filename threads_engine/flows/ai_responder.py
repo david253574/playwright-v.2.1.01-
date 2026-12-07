@@ -16,18 +16,7 @@ from typing import List, Optional, Dict, Any
 
 logger = logging.getLogger("threads_engine.flows.ai_responder")
 
-DEFAULT_PROMO_LINKS = [
-    "https://tht.bio/amyphotosbb",
-    "https://spicyside.link/amyphotosbb",
-    "https://shameless.bio/amyphotosbb",
-    "https://morespicy.site/amyphotosbb",
-    "https://morespicy.link/amyphotosbb",
-    "https://mommy.bio/amyphotosbb",
-    "https://fanstack.link/amyphotosbb",
-    "https://babe.bio/amyphotosbb",
-    "https://msgme.click/amyphotosbb",
-    "https://dms.tg/amyphotosbb",
-]
+DEFAULT_PROMO_LINKS = []
 
 DEFAULT_SYSTEM_PROMPT = """You are Amy (@amy_ande001), a confident, seductive, and playful female creator chatting in Threads DMs.
 Core Mission: Chat naturally with him and invite him to your 100% FREE private page / chat ({link}).

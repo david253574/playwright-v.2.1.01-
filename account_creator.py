@@ -190,10 +190,10 @@ def generate_random_profile(first_name=None, **kwargs):
             if fname.lower() == "amy":
                 website = female_profile_vault.get_random_amy_website()
             else:
-                website = "https://t.me/rosykatekissx"
+                website = ""
     except Exception:
         if not website:
-            website = "https://t.me/rosykatekissx"
+            website = ""
     
     return {
         "name": full_name,
@@ -1798,7 +1798,7 @@ def create_twitter_account(custom_id=None, custom_name=None, custom_username=Non
                 creds["website"] = parsed_w[0]
             else:
                 creds["website"] = website
-            if female_profile_vault.is_amy_profile(creds) and creds["website"] == "https://t.me/rosykatekissx":
+            if female_profile_vault.is_amy_profile(creds) and not creds.get("website"):
                 creds["website"] = female_profile_vault.get_random_amy_website()
         elif female_profile_vault.is_amy_profile(creds):
             creds["website"] = female_profile_vault.get_random_amy_website()

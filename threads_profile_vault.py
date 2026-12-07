@@ -25,18 +25,7 @@ BIO_LINKS_FILE = os.path.join(BASE_DIR, "threads_bio_links.json")
 SPICY_BIOS_FILE = os.path.join(BASE_DIR, "threads_spicy_bios.json")
 OLLAMA_API_URL = "http://localhost:11434/api/generate"
 
-DEFAULT_LINKS = [
-    "https://tht.bio/amyphotosbb",
-    "https://spicyside.link/amyphotosbb",
-    "https://shameless.bio/amyphotosbb",
-    "https://morespicy.site/amyphotosbb",
-    "https://morespicy.link/amyphotosbb",
-    "https://mommy.bio/amyphotosbb",
-    "https://fanstack.link/amyphotosbb",
-    "https://babe.bio/amyphotosbb",
-    "https://msgme.click/amyphotosbb",
-    "https://dms.tg/amyphotosbb",
-]
+DEFAULT_LINKS = []
 
 
 # =============================================================================
@@ -157,7 +146,7 @@ def save_bio_links(links: List[str]) -> bool:
 def get_random_bio_link() -> str:
     """Returns a random Telegram/promo link from the rotation."""
     links = load_bio_links()
-    return random.choice(links) if links else "https://tht.bio/amyphotosbb"
+    return random.choice(links) if links else ""
 
 
 # =============================================================================

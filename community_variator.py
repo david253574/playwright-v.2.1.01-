@@ -81,8 +81,9 @@ def format_promo_message(template, custom_link=None, clean=False):
             except Exception:
                 return template
         else:
-            # Fallback: ensure every promo draft has a link attached alongside the text
-            default_url = "https://exclusive.uwusocial.workers.dev"
+            default_url = os.getenv("DEFAULT_PROMO_URL", "")
+            if not default_url:
+                return template
             if clean:
                 final_link = default_url
             else:
@@ -195,16 +196,33 @@ def get_unique_community_draft(p_id, comm_index, initial_draft, job=None, used_d
 
     if ("teaser" in job_type or "teaser" in job_id) and os.path.exists("teaser_vault_drafts.json"):
         try:
-            with open("teaser_vault_drafts.json", "r") as tf:
+            with open("teaser_vault_drafts.json", "r", encoding="utf-8") as tf:
                 td = json.load(tf)
-                candidate_pool.extend([x.get("message", "") if isinstance(x, dict) else str(x) for x in td if x])
+                td_list = list(td.values()) if isinstance(td, dict) else td
+                candidate_pool.extend([x.get("message", "") if isinstance(x, dict) else str(x) for x in td_list if x])
+        except Exception:
+            pass
+    elif (job.get("clean_links") or job.get("multi_links")) and os.path.exists("multilink_vault_drafts.json"):
+        try:
+            with open("multilink_vault_drafts.json", "r", encoding="utf-8") as mf:
+                md = json.load(mf)
+                md_list = list(md.values()) if isinstance(md, dict) else md
+                multi_links = job.get("multi_links", [])
+                for idx_m, x in enumerate(md_list):
+                    msg = x.get("message", "") if isinstance(x, dict) else str(x)
+                    if msg:
+                        target_link = (multi_links[idx_m % len(multi_links)] if multi_links else link_in_initial)
+                        if target_link:
+                            msg = format_promo_message(msg, target_link, clean=True)
+                        candidate_pool.append(msg)
         except Exception:
             pass
     elif ("promo" in job_type or "promo" in job_id) and os.path.exists("promo_vault_drafts.json"):
         try:
-            with open("promo_vault_drafts.json", "r") as pf:
+            with open("promo_vault_drafts.json", "r", encoding="utf-8") as pf:
                 pd = json.load(pf)
-                for x in pd:
+                pd_list = list(pd.values()) if isinstance(pd, dict) else pd
+                for x in pd_list:
                     msg = x.get("message", "") if isinstance(x, dict) else str(x)
                     if msg:
                         # Re-format with profile's specific link if present
@@ -213,11 +231,12 @@ def get_unique_community_draft(p_id, comm_index, initial_draft, job=None, used_d
                         candidate_pool.append(msg)
         except Exception:
             pass
-    elif os.path.exists("saved_drafts.json"):
+    elif (job.get("ai_vault_run") or "_vault_" in job_id) and os.path.exists("saved_drafts.json"):
         try:
-            with open("saved_drafts.json", "r") as sf:
+            with open("saved_drafts.json", "r", encoding="utf-8") as sf:
                 sd = json.load(sf)
-                candidate_pool.extend([x.get("message", "") if isinstance(x, dict) else str(x) for x in sd if x])
+                sd_list = list(sd.values()) if isinstance(sd, dict) else sd
+                candidate_pool.extend([x.get("message", "") if isinstance(x, dict) else str(x) for x in sd_list if x])
         except Exception:
             pass
 
@@ -234,11 +253,11 @@ def get_unique_community_draft(p_id, comm_index, initial_draft, job=None, used_d
     used_drafts.add(var_text.strip())
     return resolve_name_placeholders(var_text, p_id)
 
-def get_unique_community_media(p_id, comm_index, initial_media_path, used_media=None):
+def get_unique_community_media(p_id, comm_index, initial_media_path, used_media=None, job=None):
     """
     Returns a unique media path for this community index.
     For comm_index == 0: returns initial_media_path.
-    For comm_index > 0: finds an unused alternative media file from vaults,
+    For comm_index > 0: finds an unused alternative media file from the appropriate vault,
     or creates a subtly tweaked image copy so hash-matching is prevented.
     """
     if used_media is None:
@@ -253,28 +272,44 @@ def get_unique_community_media(p_id, comm_index, initial_media_path, used_media=
     if not initial_media_path or not os.path.exists(initial_media_path):
         return None
 
-    is_video = initial_media_path.lower().endswith((".mp4", ".mov", ".webm", ".mkv"))
-    is_image = initial_media_path.lower().endswith((".jpg", ".jpeg", ".png", ".webp"))
+    video_exts = (".mp4", ".mov", ".webm", ".mkv")
+    image_exts = (".jpg", ".jpeg", ".png", ".webp", ".gif")
+    is_video = initial_media_path.lower().endswith(video_exts)
+    is_image = initial_media_path.lower().endswith(image_exts)
 
-    # Search media vaults for alternative files
+    job = job or {}
+    job_type = job.get("job_type", "")
+    job_id = str(job.get("id", "")).lower()
+    media_filter = job.get("media_filter")  # "videos_only", "images_only", "all", or None
+
+    if "promo" in job_type or "promo" in job_id or "teaser" in job_type or "teaser" in job_id:
+        search_dirs = ["promo_vault_media"]
+    elif job.get("ai_vault_run") or "_vault_" in job_id:
+        search_dirs = ["image_vault"]
+    else:
+        search_dirs = ["image_vault", "promo_vault_media"]
+
+    if media_filter == "videos_only":
+        allowed_exts = video_exts
+    elif media_filter == "images_only":
+        allowed_exts = image_exts
+    else:
+        allowed_exts = video_exts + image_exts
+
+    # Search media vaults for alternative files (never pull from scheduled_uploads of other jobs)
     candidate_media = []
-    search_dirs = ["promo_vault_media", "image_vault", "scheduled_uploads"]
     for sdir in search_dirs:
         if os.path.exists(sdir):
             for fname in os.listdir(sdir):
                 fpath = os.path.join(sdir, fname)
                 if not os.path.isfile(fpath):
                     continue
-                if is_video and fpath.lower().endswith((".mp4", ".mov", ".webm")):
-                    candidate_media.append(fpath)
-                elif is_image and fpath.lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
+                if fpath.lower().endswith(allowed_exts):
                     candidate_media.append(fpath)
 
     avail_media = [m for m in candidate_media if m not in used_media and os.path.exists(m)]
     if avail_media:
-        # Prioritize files from promo_vault_media if available
-        promo_vault_candidates = [m for m in avail_media if "promo_vault_media" in m]
-        chosen_media = random.choice(promo_vault_candidates if promo_vault_candidates else avail_media)
+        chosen_media = random.choice(avail_media)
         used_media.add(chosen_media)
         return chosen_media
 

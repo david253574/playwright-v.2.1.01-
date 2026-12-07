@@ -35,11 +35,7 @@ try:
 except ImportError:
     handle_x_chat_passcode = None
 
-DEFAULT_PROMO_LINKS = [
-    "t.me/amypuppies",
-    "https://t.me/amypuppies",
-    "https://telegram.me/amypuppies"
-]
+DEFAULT_PROMO_LINKS = []
 
 def log(msg):
     print(f"[{datetime.now().strftime('%H:%M:%S')}] {msg}", flush=True)

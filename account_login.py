@@ -1802,7 +1802,7 @@ def login_twitter_with_credentials(
                 "two_factor_secret": clean_2fa,
                 "display_name": display_name or "",
                 "bio": bio or "",
-                "website": website or "https://t.me/rosykatekissx",
+                "website": website or "",
                 "status": "Active"
             }
 
@@ -1904,7 +1904,7 @@ def batch_login_accounts(
     accounts_list,
     default_name=None,
     default_bio=None,
-    default_website="https://t.me/rosykatekissx",
+    default_website="",
     use_female_vault=True,
     update_profile=True,
     concurrency=2,
@@ -2022,7 +2022,7 @@ def batch_login_accounts(
             else:
                 bio_text = None
                 
-            # Resolve Website: account-specific -> default_website ("https://t.me/rosykatekissx")
+            # Resolve Website: account-specific -> default_website
             site_link = acc.get("website") or default_website or None
 
             emit_log(f"\n[Bot {bot_id}] [{idx}/{total}] Processing @{username} (Profile ID: {acc_id}). Target Name: '{disp_name}', Website: '{site_link}'...")
@@ -2123,7 +2123,7 @@ if __name__ == "__main__":
     parser.add_argument("--two-factor", "-2fa", help="2FA TOTP Secret Key", default=None)
     parser.add_argument("--name", help="Display Name to set on X (leave blank to pick from Female Vault)", default=None)
     parser.add_argument("--bio", help="Profile Bio to set on X (leave blank to pick from Aesthetic Vault)", default=None)
-    parser.add_argument("--website", help="Website URL to set on X profile", default="https://t.me/rosykatekissx")
+    parser.add_argument("--website", help="Website URL to set on X profile", default="")
     parser.add_argument("--concurrency", "-c", type=int, help="Number of concurrent bots to run in parallel (default: 2)", default=2)
     parser.add_argument("--delay", type=int, help="Cooldown delay between batch logins in seconds", default=8)
     parser.add_argument("--no-vault", action="store_true", help="Disable random female name/bio vault fallback")
@@ -2167,7 +2167,7 @@ if __name__ == "__main__":
         two_fa = two_fa or parsed.get("two_factor")
         name = name or parsed.get("display_name")
         bio = bio or parsed.get("bio")
-        website = website or parsed.get("website", "https://t.me/rosykatekissx")
+        website = website or parsed.get("website", "")
         
     if not u or not p:
         print("Error: Username and password are required. Provide --username and --password, use --paste, or use --batch.", file=sys.stderr)
