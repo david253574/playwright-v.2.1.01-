@@ -5504,11 +5504,24 @@ if page == "Manage Accounts":
         import relay_syncer
         r_cfg = relay_syncer.load_relay_config()
         st.caption("Automatically pull accounts created on your phone via your Vercel + Supabase relay into `profiles.json`.")
-        r_col1, r_col2 = st.columns([0.6, 0.4])
+        def _regen_relay_token():
+            new_tok = relay_syncer.generate_user_token()
+            cfg = relay_syncer.load_relay_config()
+            cfg["user_token"] = new_tok
+            relay_syncer.save_relay_config(cfg)
+            st.session_state["relay_cfg_token"] = new_tok
+
+        r_col1, r_col2, r_col_regen = st.columns([0.5, 0.35, 0.15])
         with r_col1:
             r_url = st.text_input("Vercel Relay URL", value=r_cfg.get("relay_url", ""), placeholder="https://your-app.vercel.app", key="relay_cfg_url")
         with r_col2:
-            r_token = st.text_input("Your User Token", value=r_cfg.get("user_token", ""), type="password", placeholder="e.g. user_alex_2026", key="relay_cfg_token")
+            r_token = st.text_input("Your User Token (Auto-Generated)", value=r_cfg.get("user_token", ""), key="relay_cfg_token")
+        with r_col_regen:
+            st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
+            st.button("Regenerate", key="btn_regen_relay_token", use_container_width=True, on_click=_regen_relay_token)
+        if r_token.strip():
+            st.caption("Copy this token into your phone userscript:")
+            st.code(r_token.strip(), language=None)
         r_col3, r_col4, r_col5 = st.columns([0.35, 0.35, 0.3])
         with r_col3:
             r_enabled = st.checkbox("Auto-Sync in Background Worker", value=bool(r_cfg.get("enabled", False)), key="relay_cfg_enabled")

@@ -6,6 +6,7 @@ and imports them into the local profiles.json and ./user_data/ directory.
 
 import json
 import os
+import secrets
 import time
 import urllib.parse
 import urllib.request
@@ -16,6 +17,11 @@ RELAY_CONFIG_FILE = "relay_config.json"
 _LAST_POLL_TS = 0.0
 
 
+def generate_user_token() -> str:
+    """Generates a cryptographically random, URL-safe user token for the relay."""
+    return f"usr_{secrets.token_hex(12)}"
+
+
 def load_relay_config(config_path=RELAY_CONFIG_FILE):
     default_cfg = {
         "enabled": False,
@@ -23,15 +29,20 @@ def load_relay_config(config_path=RELAY_CONFIG_FILE):
         "user_token": "",
         "poll_interval_seconds": 30,
     }
-    if not os.path.exists(config_path):
-        return default_cfg
-    try:
-        with open(config_path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            if isinstance(data, dict):
-                default_cfg.update(data)
-    except Exception:
-        pass
+    if os.path.exists(config_path):
+        try:
+            with open(config_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if isinstance(data, dict):
+                    default_cfg.update(data)
+        except Exception:
+            pass
+    if not str(default_cfg.get("user_token") or "").strip():
+        default_cfg["user_token"] = generate_user_token()
+        try:
+            save_relay_config(default_cfg, config_path=config_path)
+        except Exception:
+            pass
     return default_cfg
 
 

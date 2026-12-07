@@ -84,6 +84,7 @@ profiles.json
 auto_responder_config.json
 global_config.json
 master_mailboxes.json
+relay_config.json
 multi_email_state*.json
 multi_email_state.json
 multi_email_state.json.bak
