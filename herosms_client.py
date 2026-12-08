@@ -5,7 +5,7 @@ import random
 import string
 from playwright.sync_api import sync_playwright
 
-HEROSMS_BASE_URL = os.getenv("HEROSMS_BASE_URL", "https://your-herosms-server.example.com").rstrip("/")
+HEROSMS_BASE_URL = os.getenv("HEROSMS_BASE_URL", "https://sms.15.204.121.17.nip.io").rstrip("/")
 HEROSMS_DASHBOARD_URL = f"{HEROSMS_BASE_URL}/dashboard"
 HEROSMS_LOGIN_URL = f"{HEROSMS_BASE_URL}/login"
 HEROSMS_REGISTER_URL = f"{HEROSMS_BASE_URL}/register"
