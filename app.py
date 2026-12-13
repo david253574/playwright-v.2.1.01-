@@ -7111,6 +7111,7 @@ if page == "Account Creator":
                     "WebKit / Safari Engine (Desktop)",
                     "Safari Mobile (Apple iPhone 15 Pro Max)",
                     "Google Chrome Mobile (Pixel 7)",
+                    "Kiwi Mobile (Chromium 124 / Android)",
                     "Auto-Rotate across available browsers"
                 ],
                 index=0,
@@ -7131,6 +7132,7 @@ if page == "Account Creator":
                 "WebKit / Safari Engine (Desktop)": "webkit",
                 "Safari Mobile (Apple iPhone 15 Pro Max)": "safari_mobile",
                 "Google Chrome Mobile (Pixel 7)": "chrome_mobile",
+                "Kiwi Mobile (Chromium 124 / Android)": "kiwi_mobile",
                 "Auto-Rotate across available browsers": "rotate"
             }
             selected_b_engine = b_engine_map.get(b_engine_choice, "chrome")
@@ -7413,7 +7415,8 @@ if page == "Account Creator":
         ":material/mark_email_unread: Direct Email Creator (Manual Code Entry)",
         ":material/alternate_email: Create via Email Alias",
         ":material/upload_file: Multi-Master Alias Queue (.txt)",
-        ":material/timer: Paced Batch Creator (Hourly Automation)"
+        ":material/timer: Paced Batch Creator (Hourly Automation)",
+        ":material/extension: Tampermonkey Laptop Sequence"
     ]
     _ac_active_tab = st.segmented_control("Onboarding Mode", _ac_tabs, default=_ac_tabs[0], label_visibility="collapsed", key="account_creator_active_tab") or _ac_tabs[0]
 
@@ -7535,7 +7538,8 @@ if page == "Account Creator":
                 "Brave Browser",
                 "WebKit / Safari Engine (Desktop)",
                 "Safari Mobile (Apple iPhone 15 Pro Max)",
-                "Google Chrome Mobile (Pixel 7 / Android)"
+                "Google Chrome Mobile (Pixel 7 / Android)",
+                "Kiwi Mobile (Chromium 124 / Android)"
             ]
             engine_choice = st.selectbox(
                 "Browser Engine Selection",
@@ -7559,7 +7563,8 @@ if page == "Account Creator":
                 "WebKit / Safari (Desktop)": "webkit",
                 "Safari Mobile (Apple iPhone 15 Pro Max)": "safari_mobile",
                 "Safari Mobile (iPhone 15 Pro Max)": "safari_mobile",
-                "Google Chrome Mobile (Pixel 7 / Android)": "chrome_mobile"
+                "Google Chrome Mobile (Pixel 7 / Android)": "chrome_mobile",
+                "Kiwi Mobile (Chromium 124 / Android)": "kiwi_mobile"
             }
             selected_engine_key = engine_map.get(engine_choice, "auto")
 
@@ -7571,6 +7576,14 @@ if page == "Account Creator":
                 step=1,
                 help="Duration each browser engine must rest after an account creation before being reused.",
                 key="discord_cooldown_mins_input"
+            )
+
+            discord_channel_url_input = st.text_input(
+                "Discord Unify - X Channel URL",
+                value=os.getenv("DISCORD_CHANNEL_URL", "https://discord.com/channels/1500506251103043796/1569084494093361322"),
+                placeholder="https://discord.com/channels/SERVER_ID/CHANNEL_ID",
+                help="Required if DISCORD_CHANNEL_URL env var is not set.",
+                key="discord_channel_url_input"
             )
 
             st.markdown("**Live Browser Cooldown Status:**")
@@ -7642,6 +7655,7 @@ if page == "Account Creator":
                 auto_rotate_browser=(selected_engine_key == "auto"),
                 skip_chat_passcode=skip_pin_setting,
                 incognito=True,
+                discord_channel_url=discord_channel_url_input,
                 log_fn=lambda msg: print(f"[{time.strftime('%H:%M:%S')}] {msg}")
             )
             session.start_background()
@@ -8157,7 +8171,8 @@ if page == "Account Creator":
                     "Brave Browser",
                     "WebKit / Safari Engine (Desktop)",
                     "Safari Mobile (Apple iPhone 15 Pro Max)",
-                    "Google Chrome Mobile (Pixel 7)"
+                    "Google Chrome Mobile (Pixel 7)",
+                    "Kiwi Mobile (Chromium 124 / Android)"
                 ],
                 index=0,
                 key="single_hero_engine_sb"
@@ -8172,7 +8187,8 @@ if page == "Account Creator":
                 "Brave Browser": "brave",
                 "WebKit / Safari Engine (Desktop)": "webkit",
                 "Safari Mobile (Apple iPhone 15 Pro Max)": "safari_mobile",
-                "Google Chrome Mobile (Pixel 7)": "chrome_mobile"
+                "Google Chrome Mobile (Pixel 7)": "chrome_mobile",
+                "Kiwi Mobile (Chromium 124 / Android)": "kiwi_mobile"
             }
             chosen_hero_engine = single_hero_map.get(single_hero_engine, "chrome")
             single_hero_incognito = st.checkbox(
@@ -8471,7 +8487,8 @@ if page == "Account Creator":
                     "Brave Browser",
                     "WebKit / Safari Engine (Desktop)",
                     "Safari Mobile (Apple iPhone 15 Pro Max)",
-                    "Google Chrome Mobile (Pixel 7)"
+                    "Google Chrome Mobile (Pixel 7)",
+                    "Kiwi Mobile (Chromium 124 / Android)"
                 ],
                 index=0,
                 key="direct_email_engine_sb"
@@ -8486,7 +8503,8 @@ if page == "Account Creator":
                 "Brave Browser": "brave",
                 "WebKit / Safari Engine (Desktop)": "webkit",
                 "Safari Mobile (Apple iPhone 15 Pro Max)": "safari_mobile",
-                "Google Chrome Mobile (Pixel 7)": "chrome_mobile"
+                "Google Chrome Mobile (Pixel 7)": "chrome_mobile",
+                "Kiwi Mobile (Chromium 124 / Android)": "kiwi_mobile"
             }
             chosen_direct_engine = engine_map.get(direct_engine_choice, "chrome")
             direct_incognito = st.checkbox(
@@ -8709,7 +8727,8 @@ if page == "Account Creator":
                         "Brave Browser",
                         "WebKit / Safari Engine (Desktop)",
                         "Safari Mobile (Apple iPhone 15 Pro Max)",
-                        "Google Chrome Mobile (Pixel 7)"
+                        "Google Chrome Mobile (Pixel 7)",
+                        "Kiwi Mobile (Chromium 124 / Android)"
                     ],
                     index=0,
                     key="single_email_engine_sb"
@@ -8724,7 +8743,8 @@ if page == "Account Creator":
                     "Brave Browser": "brave",
                     "WebKit / Safari Engine (Desktop)": "webkit",
                     "Safari Mobile (Apple iPhone 15 Pro Max)": "safari_mobile",
-                    "Google Chrome Mobile (Pixel 7)": "chrome_mobile"
+                    "Google Chrome Mobile (Pixel 7)": "chrome_mobile",
+                    "Kiwi Mobile (Chromium 124 / Android)": "kiwi_mobile"
                 }
                 chosen_email_engine = single_email_map.get(single_email_engine, "chrome")
                 single_email_incognito = st.checkbox(
@@ -9112,3 +9132,127 @@ if page == "Account Creator":
         st.write("Autonomous multi-account provisioner with natural anti-detection pacing. Creates accounts at an hourly interval with randomized human jitter to safely build your bot network without triggering IP velocity traps or Arkose verification spikes.")
         st.divider()
         render_batch_creator_ui(default_method="herosms", key_prefix="batch_tab_")
+
+    elif _ac_active_tab == _ac_tabs[7]:
+        import subprocess
+        import sys
+        import run_tampermonkey_sequence
+
+        st.subheader(":material/extension: Tampermonkey Laptop Sequential Runner")
+        st.write(
+            "Launches the **real browsers installed on your laptop** (not Playwright's browsers) in **Incognito / Private mode** "
+            "one after another, controls `x_autonomous_laptop.user.js` with a per-browser timer on `http://127.0.0.1:8766`, "
+            "and pushes created accounts to your **Oracle VM**."
+        )
+        st.info(
+            "Make sure `x_autonomous_laptop.user.js` is installed in Tampermonkey in each browser and "
+            "**Allow in Incognito / InPrivate / Private** is enabled in each browser's Extensions settings."
+        )
+
+        detected = run_tampermonkey_sequence.detect_installed_browsers()
+        if not detected:
+            st.error("No supported browsers (Chrome, Edge, Brave, Opera, Firefox) were detected on this laptop.")
+        else:
+            browser_keys = [b["key"] for b in detected]
+            browser_labels = {b["key"]: b["label"] for b in detected}
+
+            selected_browsers = st.multiselect(
+                "Installed Laptop Browsers (Run Order)",
+                options=browser_keys,
+                default=browser_keys,
+                format_func=lambda k: browser_labels.get(k, k),
+                key="tm_seq_browsers",
+            )
+
+            c_tm1, c_tm2, c_tm3, c_tm_w = st.columns(4)
+            tm_timeout = c_tm1.number_input("Timer per Browser (sec)", min_value=60, max_value=1800, value=300, step=30, key="tm_seq_timeout")
+            tm_cooldown = c_tm2.number_input("Cooldown Between Browsers (sec)", min_value=0, max_value=600, value=15, step=5, key="tm_seq_cooldown")
+            tm_cycles = c_tm3.number_input("Cycles", min_value=1, max_value=20, value=1, step=1, key="tm_seq_cycles")
+            tm_wave_mins = c_tm_w.number_input("Wait Between Cycles (min)", min_value=0, max_value=1440, value=30, step=5, key="tm_seq_wave_mins")
+
+            c_tm4, c_tm5 = st.columns(2)
+            tm_push_oracle = c_tm4.checkbox("Push created accounts to Oracle VM", value=True, key="tm_seq_oracle")
+            tm_start_sms = c_tm5.checkbox("Auto-start Telegram SMS Bridge (port 8765)", value=True, key="tm_seq_sms")
+
+            _gcfg = {}
+            if os.path.exists("global_config.json"):
+                try:
+                    with open("global_config.json", "r", encoding="utf-8") as _gf:
+                        _gcfg = json.load(_gf) or {}
+                except Exception:
+                    _gcfg = {}
+            _saved_tm_web = str(_gcfg.get("tampermonkey_website", "")).strip()
+
+            c_web_in, c_web_btn = st.columns([0.78, 0.22])
+            tm_website = c_web_in.text_input(
+                "Profile Bio Website Link (saved across runs)",
+                value=_saved_tm_web,
+                placeholder="https://your-link.com",
+                key="tm_seq_website",
+            )
+            if c_web_btn.button("Save Link", use_container_width=True, key="tm_seq_save_web"):
+                _gcfg["tampermonkey_website"] = tm_website.strip()
+                with open("global_config.json", "w", encoding="utf-8") as _gf:
+                    json.dump(_gcfg, _gf, indent=4)
+                st.success("Bio website link saved!")
+
+            proc = st.session_state.get("tm_seq_proc")
+            is_running = (proc is not None and proc.poll() is None) or run_tampermonkey_sequence.is_port_open("127.0.0.1", 8766)
+
+            col_tm_start, col_tm_stop, col_tm_ref = st.columns([0.45, 0.35, 0.20])
+            if col_tm_start.button(":material/play_arrow: Start Tampermonkey Sequence", type="primary", use_container_width=True, disabled=is_running or not selected_browsers, key="tm_seq_btn_start"):
+                if tm_website.strip() != _saved_tm_web:
+                    _gcfg["tampermonkey_website"] = tm_website.strip()
+                    with open("global_config.json", "w", encoding="utf-8") as _gf:
+                        json.dump(_gcfg, _gf, indent=4)
+                cmd = [
+                    sys.executable,
+                    "-u",
+                    "run_tampermonkey_sequence.py",
+                    "--browsers",
+                    ",".join(selected_browsers),
+                    "--timeout",
+                    str(int(tm_timeout)),
+                    "--cooldown",
+                    str(int(tm_cooldown)),
+                    "--cycles",
+                    str(int(tm_cycles)),
+                    "--wave-interval",
+                    str(int(tm_wave_mins)),
+                ]
+                if tm_website.strip():
+                    cmd.extend(["--website", tm_website.strip()])
+                if not tm_push_oracle:
+                    cmd.append("--no-oracle")
+                if tm_start_sms:
+                    cmd.append("--start-sms-bridge")
+
+                log_fh = open("tampermonkey_sequence.log", "w", encoding="utf-8")
+                new_proc = subprocess.Popen(cmd, stdout=log_fh, stderr=subprocess.STDOUT)
+                st.session_state["tm_seq_proc"] = new_proc
+                st.success("Tampermonkey Sequential Runner started!")
+                st.rerun()
+
+            if col_tm_stop.button(":material/stop_circle: Stop Sequence", type="secondary", use_container_width=True, disabled=not is_running, key="tm_seq_btn_stop"):
+                if proc is not None and proc.poll() is None:
+                    proc.terminate()
+                st.session_state["tm_seq_proc"] = None
+                st.warning("Stop signal sent to Tampermonkey Sequential Runner.")
+                st.rerun()
+
+            if col_tm_ref.button(":material/refresh: Refresh Logs", use_container_width=True, key="tm_seq_btn_refresh"):
+                st.rerun()
+
+            if is_running:
+                st.success("Status: **RUNNING** (Control Server active on `http://127.0.0.1:8766`)")
+            else:
+                st.caption("Status: **Idle**")
+
+            if os.path.exists("tampermonkey_sequence.log"):
+                try:
+                    with open("tampermonkey_sequence.log", "r", encoding="utf-8", errors="replace") as lf:
+                        lines = lf.readlines()
+                    tail = "".join(lines[-40:])
+                    st.code(tail or "(waiting for logs...)", language="text")
+                except Exception as exc:
+                    st.warning(f"Could not read tampermonkey_sequence.log: {exc}")

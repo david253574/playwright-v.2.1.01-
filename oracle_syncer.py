@@ -140,9 +140,15 @@ def get_oracle_config() -> Dict[str, Any]:
     return cfg
 
 def run_remote_python(script_str: str, host: str = DEFAULT_ORACLE_HOST, user: str = DEFAULT_ORACLE_USER, timeout: int = 90) -> subprocess.CompletedProcess:
-    """Executes a Python snippet on the remote host via piped standard input over multiplexed SSH."""
+    """Executes a Python snippet on the remote host over SSH."""
     target = f"{user}@{host}" if user else host
     ssh_opts = get_ssh_base_opts()
+    if os.name == "nt":
+        import base64
+        b64 = base64.b64encode(script_str.encode("utf-8")).decode("ascii")
+        remote_cmd = f'python3 -c "import base64; exec(base64.b64decode(\'{b64}\').decode(\'utf-8\'))"'
+        ssh_cmd = ["ssh", "-T", *ssh_opts, target, remote_cmd]
+        return subprocess.run(ssh_cmd, stdin=subprocess.DEVNULL, text=True, capture_output=True, timeout=timeout)
     ssh_cmd = ["ssh", *ssh_opts, target, "python3", "-"]
     return subprocess.run(ssh_cmd, input=script_str, text=True, capture_output=True, timeout=timeout)
 
@@ -448,8 +454,30 @@ print("TARGET_ID:" + target_id)
                 tar_bytes = buf.getvalue()
                 log_fn(f"[OracleSync] Uploading {len(tar_bytes) / 1048576:.2f} MB compressed session archive...")
                 ssh_opts_list = get_ssh_base_opts()
-                tar_cmd = ["ssh", *ssh_opts_list, target, f"tar -xzf - -C '{remote_user_data}'"]
-                t_res = subprocess.run(tar_cmd, input=tar_bytes, capture_output=True, timeout=360)
+                if os.name == "nt":
+                    import tempfile
+                    tmp_tar = None
+                    try:
+                        with tempfile.NamedTemporaryFile(delete=False, suffix=".tar.gz") as tf:
+                            tf.write(tar_bytes)
+                            tmp_tar = tf.name
+                        remote_tmp = f"/tmp/_oracle_sync_{os.getpid()}_{int(time.time())}.tar.gz"
+                        scp_cmd = ["scp", *ssh_opts_list, tmp_tar, f"{target}:{remote_tmp}"]
+                        s_res = subprocess.run(scp_cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=180)
+                        if s_res.returncode == 0:
+                            extract_cmd = ["ssh", "-T", *ssh_opts_list, target, f"tar -xzf '{remote_tmp}' -C '{remote_user_data}' && rm -f '{remote_tmp}'"]
+                            t_res = subprocess.run(extract_cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+                        else:
+                            t_res = s_res
+                    finally:
+                        if tmp_tar and os.path.exists(tmp_tar):
+                            try:
+                                os.remove(tmp_tar)
+                            except Exception:
+                                pass
+                else:
+                    tar_cmd = ["ssh", *ssh_opts_list, target, f"tar -xzf - -C '{remote_user_data}'"]
+                    t_res = subprocess.run(tar_cmd, input=tar_bytes, capture_output=True, timeout=360)
                 if t_res.returncode == 0:
                     log_fn(f"[OracleSync] Session directory synced successfully via compressed stream.")
                     synced_ok = True
