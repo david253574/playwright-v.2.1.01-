@@ -135,6 +135,60 @@ def detect_installed_browsers(selected_keys: Optional[List[str]] = None) -> List
     return found
 
 
+def _get_visible_window_titles() -> Dict[int, str]:
+    """Windows helper: returns {hwnd: title} for all visible top-level windows."""
+    if os.name != "nt":
+        return {}
+    try:
+        import ctypes
+        user32 = ctypes.windll.user32
+        EnumWindows = user32.EnumWindows
+        EnumWindowsProc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        result: Dict[int, str] = {}
+
+        def _cb(hwnd, _lparam):
+            if user32.IsWindowVisible(hwnd):
+                length = user32.GetWindowTextLengthW(hwnd)
+                if length > 0:
+                    buf = ctypes.create_unicode_buffer(length + 1)
+                    user32.GetWindowTextW(hwnd, buf, length + 1)
+                    result[int(hwnd)] = buf.value
+            return True
+
+        EnumWindows(EnumWindowsProc(_cb), 0)
+        return result
+    except Exception:
+        return {}
+
+
+def _close_new_incognito_windows(pre_hwnds: Dict[int, str], browser_key: str) -> None:
+    """Closes any newly opened browser/incognito windows created during this run."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        user32 = ctypes.windll.user32
+        post_windows = _get_visible_window_titles()
+        b_hints = {
+            "chrome": ["google chrome", "incognito"],
+            "msedge": ["microsoft edge", "inprivate"],
+            "brave": ["brave", "incognito"],
+            "opera": ["opera", "private"],
+            "opera_gx": ["opera", "private"],
+            "firefox": ["firefox", "private"],
+        }.get(browser_key, [browser_key])
+
+        for hwnd, title in post_windows.items():
+            if hwnd in pre_hwnds:
+                continue
+            tl = title.lower()
+            if any(h in tl for h in b_hints) or any(k in tl for k in ("incognito", "inprivate", " / x", "x.com")):
+                user32.PostMessageW(hwnd, 0x0010, 0, 0)
+                log(f"  [{browser_key}] Closed incognito window: {title[:60]}")
+    except Exception as exc:
+        log(f"  [{browser_key}] Note closing window: {exc}")
+
+
 def is_port_open(host: str, port: int, timeout: float = 1.0) -> bool:
     try:
         with socket.create_connection((host, port), timeout=timeout):
@@ -290,6 +344,13 @@ class BotControlState:
             return {"ok": True, "registered": True}
 
         if action == "SESSION_COMPLETE":
+            incoming_sid = str(data.get("session_id") or "").strip()
+            with self.lock:
+                active_sid = self.session_id
+                is_active = (self.command == "run")
+            if not is_active or (incoming_sid and active_sid and incoming_sid != active_sid):
+                log(f"[{self.browser or 'TM'}] Ignoring stale SESSION_COMPLETE (session_id={incoming_sid}).")
+                return {"ok": True, "ignored": True}
             log(f"[{self.browser or 'TM'}] Session complete ({data.get('reason', 'DONE')}).")
             self.done_event.set()
             return {"ok": True, "completed": True}
@@ -394,6 +455,7 @@ def run_sequence(args: argparse.Namespace) -> None:
                 log(f"  Executable: {b['exe']} {b['flag']}")
 
                 state.start_session(session_id=session_id, browser_key=b["key"], timeout_secs=args.timeout)
+                pre_hwnds = _get_visible_window_titles()
                 proc = subprocess.Popen([b["exe"], b["flag"], args.url])
 
                 deadline = time.time() + args.timeout
@@ -419,6 +481,7 @@ def run_sequence(args: argparse.Namespace) -> None:
                         proc.terminate()
                 except Exception:
                     pass
+                _close_new_incognito_windows(pre_hwnds, b["key"])
 
                 res_entry = state.last_result
                 results.append({

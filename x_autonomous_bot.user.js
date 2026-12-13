@@ -68,6 +68,7 @@
     blueprint: null,
     profileSetupDone: false,
     profileSetupStartedAt: 0,
+    signupStarted: false,
     sessionCompleteSent: false,
     manualPaused: false,
     botControl: {
@@ -84,7 +85,7 @@
   const PERSIST_KEYS = [
     "activeRentalId", "phoneNumber", "codeFound", "credsSubmitted",
     "isDone", "createdUsername", "sessionCookie", "authToken", "ct0", "blueprint",
-    "profileSetupDone", "profileSetupStartedAt"
+    "profileSetupDone", "profileSetupStartedAt", "signupStarted"
   ];
 
   function saveState() {
@@ -470,7 +471,7 @@
       providerBtn.addEventListener("click", function(e) {
         e.stopPropagation();
         if (STATE.activeRentalId) {
-          log("⚠️ Finish or refund current number before switching SMS provider.", "warn");
+          log("[!] Finish or refund current number before switching SMS provider.", "warn");
           return;
         }
         const next = getSmsProviderName() === "telegram" ? "herosms" : "telegram";
@@ -509,7 +510,7 @@
       pauseBtn.addEventListener("click", function(e) {
         e.stopPropagation();
         STATE.manualPaused = !STATE.manualPaused;
-        log(STATE.manualPaused ? "⏸️ Script paused manually." : "▶️ Script resumed manually.", "warn");
+        log(STATE.manualPaused ? "[PAUSED] Script paused manually." : "[RESUMED] Script resumed manually.", "warn");
         updatePanel();
       });
     }
@@ -788,7 +789,7 @@
           data: body,
           onload: function(res) {
             if (res.status >= 200 && res.status < 300) {
-              log("Relay push succeeded ✓", "ok");
+              log("Relay push succeeded [OK]", "ok");
             } else {
               logError(`Relay push failed (${res.status}): ${res.responseText || ""}`);
             }
@@ -948,7 +949,7 @@
         const check = await makeRequest({ url: `${this.baseUrl}/api/rentals` });
         const data = check.json();
         if (check.ok && data && Array.isArray(data.rentals)) {
-          log("HeroSMS: Existing session valid ✓", "ok");
+          log("HeroSMS: Existing session valid [OK]", "ok");
           return true;
         }
       } catch (e) {}
@@ -977,7 +978,7 @@
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
           data: formBody
         });
-        log("HeroSMS: Auth established ✓", "ok");
+        log("HeroSMS: Auth established [OK]", "ok");
         return true;
       } catch (err) {
         logError("HeroSMS: Auth failed", err);
@@ -1035,7 +1036,7 @@
       if (!rentalId) return;
       try {
         await makeRequest({ url: `${this.baseUrl}/api/rentals/${rentalId}/finish`, method: "POST" });
-        log("HeroSMS: Rental finished ✓", "ok");
+        log("HeroSMS: Rental finished [OK]", "ok");
       } catch (e) { logError("HeroSMS: Finish error", e); }
     },
 
@@ -1099,7 +1100,7 @@
       if (!rentalId) return;
       try {
         await makeRequest({ url: `${this.baseUrl}/tg/rentals/${encodeURIComponent(rentalId)}/finish`, method: "POST" });
-        log("TelegramSMS: Rental finished ✓", "ok");
+        log("TelegramSMS: Rental finished [OK]", "ok");
       } catch (e) {}
     },
 
@@ -1187,9 +1188,10 @@
     try { el.dispatchEvent(new MouseEvent('mousedown', opts)); } catch (e) {}
     try { el.dispatchEvent(new PointerEvent('pointerup', ptrOpts)); } catch (e) {}
     try { el.dispatchEvent(new MouseEvent('mouseup', opts)); } catch (e) {}
-    try { el.dispatchEvent(new MouseEvent('click', opts)); } catch (e) {}
     if (typeof el.click === 'function') {
       try { el.click(); } catch (e) {}
+    } else {
+      try { el.dispatchEvent(new MouseEvent('click', opts)); } catch (e) {}
     }
   }
 
@@ -1354,7 +1356,7 @@
         saveState();
       }
       if (Date.now() - STATE.profileSetupStartedAt > 30000) {
-        log("⚠️ Profile setup timed out after 30s — returning to /home.", "warn");
+        log("[!] Profile setup timed out after 30s — returning to /home.", "warn");
         STATE.profileSetupDone = true;
         saveState();
         notifySessionComplete("PROFILE_TIMEOUT");
@@ -1405,7 +1407,7 @@
         }
         STATE._profileFieldsFilled = true;
         STATE._profileFilledAt = Date.now();
-        log(`✏️ Filled profile bio: "${id.bio}"`, "info");
+        log(`Filled profile bio: "${id.bio}"`, "info");
         return;
       }
 
@@ -1418,8 +1420,8 @@
         dispatchClick(saveBtn);
         STATE.profileSetupDone = true;
         saveState();
-        log("✅ Profile bio & link saved on X! Returning to /home...", "ok");
-        showStatus("✅ Profile bio & link saved!", "#22c55e");
+        log("[OK] Profile bio & link saved on X! Returning to /home...", "ok");
+        showStatus("[OK] Profile bio & link saved!", "#22c55e");
         notifySessionComplete("PROFILE_SAVED");
         setTimeout(() => {
           if (window.location.pathname.includes('/settings/profile')) {
@@ -1436,8 +1438,8 @@
           STATE._navigatingToProfile = true;
           STATE.profileSetupStartedAt = Date.now();
           saveState();
-          log("📝 Navigating to /settings/profile to set up bio & link...", "info");
-          showStatus("📝 Setting up profile bio...", "#38bdf8");
+          log("Navigating to /settings/profile to set up bio & link...", "info");
+          showStatus("Setting up profile bio...", "#38bdf8");
           setTimeout(() => {
             window.location.href = "https://x.com/settings/profile";
           }, 1500);
@@ -1462,7 +1464,8 @@
           website: id.website || CONFIG.defaultWebsite || "",
           auth_token: STATE.authToken || "",
           ct0: STATE.ct0 || "",
-          auth_token_found: !!STATE.authToken
+          auth_token_found: !!STATE.authToken,
+          session_id: STATE.botControl.sessionId || ""
         };
         saveState();
         sendTelemetry(profilePayload);
@@ -1471,11 +1474,11 @@
         }
         sendToMonitor(profilePayload, (ok, resp) => {
           if (ok) {
-            log(`🎉 @${finalUsername} saved to bot profiles.json! (Auth: ${STATE.authToken ? "✓" : "MISSING"})`, "ok");
-            showStatus(`🎉 SUCCESS: @${finalUsername} saved to bot!`, "#22c55e");
+            log(`@${finalUsername} saved to bot profiles.json! (Auth: ${STATE.authToken ? "[OK]" : "MISSING"})`, "ok");
+            showStatus(`SUCCESS: @${finalUsername} saved to bot!`, "#22c55e");
           } else {
-            log(`⚠️ Could not reach local bot server at ${CONFIG.monitorUrl}.`, "error");
-            showStatus(`⚠️ Bot server unreachable (${CONFIG.monitorUrl}). Check Streamlit runner & retry.`, "#f87171");
+            log(`[!] Could not reach local bot server at ${CONFIG.monitorUrl}.`, "error");
+            showStatus(`[!] Bot server unreachable (${CONFIG.monitorUrl}). Check Streamlit runner & retry.`, "#f87171");
           }
           if (!goSetupProfileIfNeeded()) {
             notifySessionComplete("PROFILE_REGISTERED");
@@ -1486,10 +1489,10 @@
       const promptManualCookiePaste = () => {
         if (STATE._manualPasteShown) return;
         STATE._manualPasteShown = true;
-        log("⚠️ Auth token HttpOnly protected. Tap 'Paste Cookie-Editor JSON / Token' to save to bot.", "warn");
-        const pasteHtml = `⚠️ Auth token protected. Export Cookie-Editor JSON and tap below:<br>
+        log("[!] Auth token HttpOnly protected. Tap 'Paste Cookie-Editor JSON / Token' to save to bot.", "warn");
+        const pasteHtml = `[!] Auth token protected. Export Cookie-Editor JSON and tap below:<br>
           <button id="btn-manual-cookie-paste" style="margin-top:6px;padding:6px 14px;background:#38bdf8;color:#000;font-weight:bold;border:none;border-radius:6px;cursor:pointer;font-size:13px;">
-            📋 Paste Cookie-Editor JSON / Token
+            Paste Cookie-Editor JSON / Token
           </button>`;
         showStatus(pasteHtml, "#f59e0b");
         setTimeout(() => {
@@ -1510,7 +1513,7 @@
               STATE.authToken = parsed.auth_token;
               if (parsed.ct0) STATE.ct0 = parsed.ct0;
               saveState();
-              showStatus("🎉 Auth Token captured! Saving to bot...", "#22c55e");
+              showStatus("Auth Token captured! Saving to bot...", "#22c55e");
               saveProfileToBot();
             } else {
               alert("Could not find a 40-character auth_token in the pasted text.");
@@ -1520,6 +1523,13 @@
       };
 
       if (!STATE.isDone) {
+        if (!STATE.signupStarted && !STATE.phoneNumber && !STATE.credsSubmitted) {
+          STATE.isDone = true;
+          saveState();
+          STATE.currentStep = "On /home without signup (stale session) — skipped.";
+          log("[!] Landed on /home without running signup (close old incognito windows). Skipping registration.", "warn");
+          return;
+        }
         STATE.isDone = true;
         STATE.lastStep = "SIGNUP_SUCCESS";
 
@@ -1589,7 +1599,7 @@
               if (gmCookies.auth_token) {
                 STATE.authToken = gmCookies.auth_token;
                 if (gmCookies.ct0 && !STATE.ct0) STATE.ct0 = gmCookies.ct0;
-                log("✓ Auto-captured auth_token via GM_cookie!", "ok");
+                log("[OK] Auto-captured auth_token via GM_cookie!", "ok");
               }
             } catch (_) {}
           }
@@ -1602,7 +1612,7 @@
                 if (parsed.auth_token) {
                   STATE.authToken = parsed.auth_token;
                   if (parsed.ct0) STATE.ct0 = parsed.ct0;
-                  log("✓ Auto-captured auth_token from clipboard!", "ok");
+                  log("[OK] Auto-captured auth_token from clipboard!", "ok");
                 }
               }
             } catch (_) {}
@@ -1635,6 +1645,11 @@
                           path.includes('/onboarding') ||
                           !!document.querySelector('input.jf-code-input-field, #jf-phone-input-phone, input[name="phone"], #jf-input-username_or_email') ||
                           !!findButton(['continue with phone'], true));
+
+    if (isSignupFlow && !STATE.signupStarted) {
+      STATE.signupStarted = true;
+      saveState();
+    }
 
     if (!isSignupFlow) {
       if (path === '/' || path === '/login' || path === '') {
@@ -1761,7 +1776,7 @@
             STATE.isPollingCode = false;
             STATE.lastStep = "CODE_RECEIVED";
             saveState();
-            log(`SMS code intercepted: ${code} ✓`, "ok");
+            log(`SMS code intercepted: ${code} [OK]`, "ok");
             showStatus(`${smsProvider.name}: Code (${code}) received! Submitting...`, "#22c55e");
             setReactInput(otpInput, code);
             await new Promise(r => setTimeout(r, 800));
@@ -1988,7 +2003,7 @@
       }
 
       // STEP 8: Entry Landing / "Continue with phone" / "Create account"
-      const entryBtn = findButton(['continue with phone', 'create account'], true) ||
+      const entryBtn = findButton(['continue with phone', 'use phone instead', 'sign up with phone or email', 'create account'], true) ||
                        document.querySelector('a[href*="/i/flow/signup"], [data-testid="signupButton"]');
       if (entryBtn && Date.now() - (STATE.lastCreateClickTime || 0) > 3500) {
         STATE.lastCreateClickTime = Date.now();
@@ -1996,8 +2011,6 @@
         log("Found entry button ('Continue with phone' / 'Create account') — clicking...");
         showStatus("Opening registration entry...");
         dispatchClick(entryBtn);
-        const innerLabel = entryBtn.querySelector('p, span, div');
-        if (innerLabel && isVisible(innerLabel)) dispatchClick(innerLabel);
         await new Promise(r => setTimeout(r, 1500));
         return;
       }
