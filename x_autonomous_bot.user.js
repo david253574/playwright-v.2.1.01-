@@ -1359,7 +1359,7 @@
         log("[!] Profile setup timed out after 30s — returning to /home.", "warn");
         STATE.profileSetupDone = true;
         saveState();
-        notifySessionComplete("PROFILE_TIMEOUT");
+        if (STATE.authToken) notifySessionComplete("PROFILE_TIMEOUT");
         window.location.href = "https://x.com/home";
         return;
       }
@@ -1422,7 +1422,9 @@
         saveState();
         log("[OK] Profile bio & link saved on X! Returning to /home...", "ok");
         showStatus("[OK] Profile bio & link saved!", "#22c55e");
-        notifySessionComplete("PROFILE_SAVED");
+        if (STATE.authToken) {
+          notifySessionComplete("PROFILE_SAVED");
+        }
         setTimeout(() => {
           if (window.location.pathname.includes('/settings/profile')) {
             window.location.href = "https://x.com/home";
@@ -1621,7 +1623,7 @@
           if (STATE.authToken) {
             saveProfileToBot();
           } else {
-            saveProfileToBot();
+            saveState();
             if (!goSetupProfileIfNeeded()) {
               promptManualCookiePaste();
             }

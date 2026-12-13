@@ -257,22 +257,25 @@ def _save_and_sync_profile(payload: Dict[str, Any], push_oracle: bool = True) ->
             log(f"[Save] Warning updating metadata in profiles.json: {exc}")
 
     if push_oracle and account_id:
-        def _bg_oracle_push(acc_id: str, entry: Dict[str, Any], uname: str) -> None:
-            try:
-                ok = oracle_syncer.sync_account_to_oracle(acc_id, profile_dict=entry, log_fn=log)
-                if ok:
-                    log(f"[OracleSync] Pushed [{acc_id}] (@{uname}) to Oracle VM.")
-                else:
-                    log(f"[OracleSync] Failed to push [{acc_id}] (@{uname}) to Oracle VM.")
-            except Exception as exc:
-                log(f"[OracleSync] Error pushing [{acc_id}] to Oracle VM: {exc}")
+        if not auth_token:
+            log(f"[OracleSync] Skipping Oracle VM push for [{account_id}] (@{username}) — auth_token missing.")
+        else:
+            def _bg_oracle_push(acc_id: str, entry: Dict[str, Any], uname: str) -> None:
+                try:
+                    ok = oracle_syncer.sync_account_to_oracle(acc_id, profile_dict=entry, log_fn=log)
+                    if ok:
+                        log(f"[OracleSync] Pushed [{acc_id}] (@{uname}) to Oracle VM.")
+                    else:
+                        log(f"[OracleSync] Failed to push [{acc_id}] (@{uname}) to Oracle VM.")
+                except Exception as exc:
+                    log(f"[OracleSync] Error pushing [{acc_id}] to Oracle VM: {exc}")
 
-        threading.Thread(
-            target=_bg_oracle_push,
-            args=(account_id, dict(saved_entry), username),
-            daemon=True,
-            name=f"OraclePush-{account_id}",
-        ).start()
+            threading.Thread(
+                target=_bg_oracle_push,
+                args=(account_id, dict(saved_entry), username),
+                daemon=True,
+                name=f"OraclePush-{account_id}",
+            ).start()
 
     return saved_entry
 
