@@ -382,7 +382,6 @@ def is_browser_closed_error(exc) -> bool:
         "connection closed",
         "page was closed",
         "session closed",
-        "protocol error",
         "browser window was closed",
         "browser tab or window was closed",
         "registration cancelled by operator"
@@ -487,6 +486,8 @@ class EmailRegistrationSession:
         self.website = target_web
         
         self.log_fn = log_fn
+        self.logs = []
+        self.discord_channel_url = (kwargs.get("discord_channel_url") or "").strip()
         self.status = "idle" # idle, running, awaiting_code, completing, success, failed
         self.status_detail = ""
         self.code_queue = queue.Queue()
@@ -510,6 +511,9 @@ class EmailRegistrationSession:
 
     def log(self, msg):
         self.status_detail = msg
+        self.logs.append(f"[{time.strftime('%H:%M:%S')}] {msg}")
+        if len(self.logs) > 200:
+            self.logs = self.logs[-200:]
         self.log_fn(msg)
 
     def provide_verification_code(self, code):
@@ -864,8 +868,9 @@ class EmailRegistrationSession:
                 # 1b. Launch Discord session to acquire fresh Outlook mailbox from Unify - X channel
                 if self.strategy in ("discord", "unify", "unify_x"):
                     self.log("[Discord Unify-X] Connecting to Discord session to obtain fresh Outlook mailbox...")
-                    from discord_mailbox_client import DiscordMailboxClient
-                    discord_client = DiscordMailboxClient()
+                    from discord_mailbox_client import DiscordMailboxClient, DISCORD_CHANNEL_URL
+                    target_channel = self.discord_channel_url or DISCORD_CHANNEL_URL
+                    discord_client = DiscordMailboxClient(channel_url=target_channel)
                     d_ctx, d_page = discord_client.launch_session(p, headless=False, log_fn=self.log)
                     if not discord_client.ensure_logged_in(d_page, timeout_sec=120, log_fn=self.log):
                         raise RuntimeError("Discord session not logged in. Please authenticate in the opened Discord window.")

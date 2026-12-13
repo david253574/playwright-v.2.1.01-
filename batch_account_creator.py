@@ -338,6 +338,8 @@ class BatchAccountRunner:
         self.log(f"Base Email: {base_email} (Strategy: {strategy}) | Interval: {base_interval}m (±{jitter}m)")
 
         import importlib
+        import herosms_client
+        importlib.reload(herosms_client)
         import browser_manager
         importlib.reload(browser_manager)
         import account_creator

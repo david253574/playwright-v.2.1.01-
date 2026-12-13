@@ -5,7 +5,7 @@ import subprocess
 from typing import Optional, Tuple
 from playwright.sync_api import sync_playwright
 
-DISCORD_CHANNEL_URL = os.getenv("DISCORD_CHANNEL_URL", "")
+DISCORD_CHANNEL_URL = os.getenv("DISCORD_CHANNEL_URL", "https://discord.com/channels/1500506251103043796/1569084494093361322")
 DEFAULT_DISCORD_USER_DATA = "./user_data/discord_session"
 
 class DiscordMailboxClient:
@@ -132,6 +132,8 @@ class DiscordMailboxClient:
         If not logged in, pauses and prompts the user to log in once in the browser window.
         """
         target_page = page or self.page
+        if not (self.channel_url or "").strip():
+            raise RuntimeError("Discord Channel URL is not set. Enter your Unify - X channel URL (https://discord.com/channels/...) in the UI or set DISCORD_CHANNEL_URL.")
         log_fn(f"[DiscordClient] Checking Discord login state at {self.channel_url}...")
         target_page.goto(self.channel_url, wait_until="domcontentloaded", timeout=60000)
         time.sleep(3.0)

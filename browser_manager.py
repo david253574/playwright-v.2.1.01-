@@ -56,6 +56,10 @@ OPERA_EXTRA_ARGS = [
 OPERA_MINI_USER_AGENT = "Mozilla/5.0 (Linux; Android 14; SM-G998B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36 OPR/85.0.2254.73915"
 OPERA_MINI_VIEWPORT = {"width": 393, "height": 851}
 
+# Kiwi Browser (src.next Chromium 124 Android build)
+KIWI_MOBILE_USER_AGENT = "Mozilla/5.0 (Linux; Android 11; CPH2269) AppleWebKit/537.36 (KHTML, like Gecko) Kiwi Chrome/124.0.6327.4 Mobile Safari/537.36"
+KIWI_MOBILE_VIEWPORT = {"width": 360, "height": 800}
+
 FIREFOX_USER_PREFS = {
     "dom.webdriver.enabled": False,
     "useAutomationExtension": False,
@@ -107,6 +111,14 @@ if os.name == "nt":
             r"C:\Program Files\Opera\launcher.exe",
             r"C:\Program Files\Google\Chrome\Application\chrome.exe"
         ],
+        "kiwi_mobile": [
+            os.environ.get("KIWI_CHROMIUM_PATH", ""),
+            os.path.expandvars(r"%LOCALAPPDATA%\Chromium-Kiwi\Application\chrome.exe"),
+            os.path.expandvars(r"%LOCALAPPDATA%\Chromium\Application\chrome.exe"),
+            r"C:\Program Files\Chromium-Kiwi\chrome.exe",
+            os.path.expandvars(r"%LOCALAPPDATA%\ms-playwright\chromium-1140\chrome-win\chrome.exe"),
+            os.path.expandvars(r"%LOCALAPPDATA%\ms-playwright\chromium-1124\chrome-win\chrome.exe"),
+        ],
         "camoufox": [],
         "webkit": [
             os.path.expandvars(r"%LOCALAPPDATA%\ms-playwright\webkit-2370\Playwright.exe"),
@@ -143,6 +155,12 @@ else:
             os.path.expanduser("~/.local/share/browsers/opera/usr/lib/x86_64-linux-gnu/opera-stable/opera"),
             "/usr/bin/google-chrome",
             "/usr/bin/chromium"
+        ],
+        "kiwi_mobile": [
+            os.environ.get("KIWI_CHROMIUM_PATH", ""),
+            os.path.expanduser("~/.local/share/browsers/kiwi_chromium/chrome"),
+            os.path.expanduser("~/.cache/ms-playwright/chromium-1140/chrome-linux/chrome"),
+            os.path.expanduser("~/.cache/ms-playwright/chromium-1124/chrome-linux/chrome"),
         ],
         "msedge": [
             "/usr/bin/microsoft-edge-stable",
@@ -219,6 +237,7 @@ def raise_browser_window(engine: str):
         "webkit": ["MiniBrowser", "WebKit", "Playwright"],
         "safari_mobile": ["MiniBrowser", "WebKit", "Playwright"],
         "chrome_mobile": ["Chrome", "Chromium"],
+        "kiwi_mobile": ["Chromium", "Chrome"],
         "discord": ["Discord", "Chromium"]
     }.get(engine.lower().strip(), [engine])
 
@@ -306,7 +325,7 @@ def find_browser_binary(engine: str) -> Optional[str]:
             pass
     paths = CANDIDATE_PATHS.get(engine, [])
     for p in paths:
-        if os.path.exists(p) and (os.name == "nt" or os.access(p, os.X_OK)):
+        if p and os.path.exists(p) and (os.name == "nt" or os.access(p, os.X_OK)):
             return p
     if os.name == "nt":
         names = {
@@ -325,7 +344,7 @@ def find_browser_binary(engine: str) -> Optional[str]:
 def get_available_engines() -> List[str]:
     """Returns a list of browser engines installed and usable on this system."""
     available = []
-    base_engines = ["chrome", "firefox", "camoufox", "opera_mini", "opera", "msedge", "brave", "webkit", "safari_mobile", "chrome_mobile"]
+    base_engines = ["chrome", "firefox", "camoufox", "opera_mini", "opera", "msedge", "brave", "webkit", "safari_mobile", "chrome_mobile", "kiwi_mobile"]
     for engine in base_engines:
         if engine == "opera_mini":
             if find_browser_binary("opera") or find_browser_binary("chrome"):
@@ -336,6 +355,8 @@ def get_available_engines() -> List[str]:
         elif engine == "chrome_mobile":
             if find_browser_binary("chrome"):
                 available.append(engine)
+        elif engine == "kiwi_mobile":
+            available.append(engine)
         elif find_browser_binary(engine):
             available.append(engine)
     if not available:
@@ -368,6 +389,13 @@ def resolve_engine(engine_name: str, log_fn=print) -> Tuple[str, Optional[str], 
     if eng == "chrome_mobile":
         chrome_bin = find_browser_binary("chrome")
         return "chrome_mobile", "chrome", chrome_bin
+
+    if eng == "kiwi_mobile":
+        kiwi_bin = find_browser_binary("kiwi_mobile")
+        if kiwi_bin:
+            return "kiwi_mobile", None, kiwi_bin
+        log_fn("[BrowserManager] Dedicated older Chromium binary for kiwi_mobile not found (set KIWI_CHROMIUM_PATH to use one); falling back to bundled Chromium.")
+        return "kiwi_mobile", None, None
 
     if eng in ["opera", "opera_mini"]:
         binary = find_browser_binary("opera")
@@ -461,6 +489,16 @@ def get_launch_kwargs(
         kwargs["user_agent"] = "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36"
         kwargs["viewport"] = {"width": 412, "height": 839}
         kwargs["device_scale_factor"] = 2.625
+        kwargs["is_mobile"] = True
+        kwargs["has_touch"] = True
+        kwargs["no_viewport"] = False
+    elif resolved_engine == "kiwi_mobile":
+        if "--start-maximized" in args:
+            args.remove("--start-maximized")
+        args.append("--window-size=400,860")
+        kwargs["user_agent"] = KIWI_MOBILE_USER_AGENT
+        kwargs["viewport"] = KIWI_MOBILE_VIEWPORT
+        kwargs["device_scale_factor"] = 3.0
         kwargs["is_mobile"] = True
         kwargs["has_touch"] = True
         kwargs["no_viewport"] = False
@@ -776,31 +814,51 @@ def launch_browser_context(
             raise_browser_window(resolved_eng)
 
             # Apply native CDP platform/touch emulation for mobile Chromium profiles
-            if resolved_eng in ("chrome_mobile", "opera_mini"):
+            if resolved_eng in ("chrome_mobile", "opera_mini", "kiwi_mobile"):
                 mobile_ua = kwargs.get("user_agent") or OPERA_MINI_USER_AGENT
+                if resolved_eng == "kiwi_mobile":
+                    ua_metadata = {
+                        "brands": [
+                            {"brand": "Chromium", "version": "124"},
+                            {"brand": "Not-A.Brand", "version": "99"},
+                            {"brand": "Kiwi", "version": "124"},
+                        ],
+                        "fullVersionList": [
+                            {"brand": "Chromium", "version": "124.0.6327.4"},
+                            {"brand": "Not-A.Brand", "version": "99.0.0.0"},
+                            {"brand": "Kiwi", "version": "124.0.6327.4"},
+                        ],
+                        "platform": "Android",
+                        "platformVersion": "11.0.0",
+                        "architecture": "",
+                        "model": "CPH2269",
+                        "mobile": True,
+                    }
+                else:
+                    ua_metadata = {
+                        "brands": [
+                            {"brand": "Chromium", "version": "133"},
+                            {"brand": "Not(A:Brand", "version": "24"},
+                            {"brand": "Google Chrome", "version": "133"},
+                        ],
+                        "fullVersionList": [
+                            {"brand": "Chromium", "version": "133.0.6943.137"},
+                            {"brand": "Not(A:Brand", "version": "24.0.0.0"},
+                            {"brand": "Google Chrome", "version": "133.0.6943.137"},
+                        ],
+                        "platform": "Android",
+                        "platformVersion": "14.0.0",
+                        "architecture": "",
+                        "model": "Pixel 7",
+                        "mobile": True,
+                    }
                 def _apply_mobile_cdp(pg):
                     try:
                         cdp = context.new_cdp_session(pg)
                         cdp.send("Emulation.setUserAgentOverride", {
                             "userAgent": mobile_ua,
                             "platform": "Linux armv8l",
-                            "userAgentMetadata": {
-                                "brands": [
-                                    {"brand": "Chromium", "version": "133"},
-                                    {"brand": "Not(A:Brand", "version": "24"},
-                                    {"brand": "Google Chrome", "version": "133"},
-                                ],
-                                "fullVersionList": [
-                                    {"brand": "Chromium", "version": "133.0.6943.137"},
-                                    {"brand": "Not(A:Brand", "version": "24.0.0.0"},
-                                    {"brand": "Google Chrome", "version": "133.0.6943.137"},
-                                ],
-                                "platform": "Android",
-                                "platformVersion": "14.0.0",
-                                "architecture": "",
-                                "model": "Pixel 7",
-                                "mobile": True,
-                            },
+                            "userAgentMetadata": ua_metadata,
                         })
                         cdp.send("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 5})
                     except Exception:

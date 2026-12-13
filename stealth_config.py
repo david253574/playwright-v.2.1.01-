@@ -38,7 +38,7 @@ try {
     }
 } catch(e) {}
 
-try:
+try {
     // 2. Ensure minimal window.chrome object exists without injecting fake extension runtime enums
     if (!window.chrome) {
         window.chrome = {};
@@ -112,6 +112,53 @@ try {
 } catch(e) {}
 """
 
+STEALTH_INIT_SCRIPT_KIWI = STEALTH_CORE_JS + """
+try {
+    const navProto = Object.getPrototypeOf(navigator);
+    Object.defineProperty(navProto, 'platform', { get: () => 'Linux armv8l', configurable: true });
+    Object.defineProperty(navProto, 'maxTouchPoints', { get: () => 5, configurable: true });
+    Object.defineProperty(navProto, 'hardwareConcurrency', { get: () => 8, configurable: true });
+    Object.defineProperty(navProto, 'deviceMemory', { get: () => 6, configurable: true });
+} catch(e) {}
+try {
+    if (!navigator.connection) {
+        Object.defineProperty(Object.getPrototypeOf(navigator), 'connection', {
+            get: () => ({ effectiveType: '4g', rtt: 50, downlink: 10, saveData: false }),
+            configurable: true
+        });
+    }
+} catch(e) {}
+try {
+    if (window.screen) {
+        const scrProto = Object.getPrototypeOf(window.screen);
+        Object.defineProperty(scrProto, 'width', { get: () => 360, configurable: true });
+        Object.defineProperty(scrProto, 'height', { get: () => 800, configurable: true });
+        Object.defineProperty(scrProto, 'availWidth', { get: () => 360, configurable: true });
+        Object.defineProperty(scrProto, 'availHeight', { get: () => 800, configurable: true });
+        Object.defineProperty(scrProto, 'colorDepth', { get: () => 24, configurable: true });
+        Object.defineProperty(scrProto, 'pixelDepth', { get: () => 24, configurable: true });
+    }
+} catch(e) {}
+try {
+    if (window.devicePixelRatio !== 3) {
+        Object.defineProperty(window, 'devicePixelRatio', { get: () => 3, configurable: true });
+    }
+} catch(e) {}
+try {
+    const patchWebGL = (proto) => {
+        if (!proto || !proto.getParameter) return;
+        const origGetParam = proto.getParameter;
+        proto.getParameter = function(parameter) {
+            if (parameter === 37445) return 'Qualcomm';
+            if (parameter === 37446) return 'Adreno (TM) 619';
+            return origGetParam.apply(this, arguments);
+        };
+    };
+    if (typeof WebGLRenderingContext !== 'undefined') patchWebGL(WebGLRenderingContext.prototype);
+    if (typeof WebGL2RenderingContext !== 'undefined') patchWebGL(WebGL2RenderingContext.prototype);
+} catch(e) {}
+"""
+
 STEALTH_INIT_SCRIPT = STEALTH_INIT_SCRIPT_WIN if os.name == "nt" else STEALTH_INIT_SCRIPT_LINUX
 
 def get_browser_channel():
@@ -123,6 +170,8 @@ def get_browser_channel():
 
 def get_stealth_init_script(engine: str = "chrome") -> str:
     eng = (engine or "chrome").lower().strip()
+    if eng == "kiwi_mobile":
+        return STEALTH_INIT_SCRIPT_KIWI
     if eng in ("chrome_mobile", "opera_mini"):
         return STEALTH_INIT_SCRIPT_ANDROID
     return STEALTH_INIT_SCRIPT
